@@ -32,6 +32,7 @@ import { commandMention, memberMention, membersMention, mentionablesMention, que
 import { CallNextButton } from "../buttons/buttons/call-next.button.ts";
 import { HoldButton } from "../buttons/buttons/hold.button.ts";
 import { HoldUtils } from "./hold.utils.ts";
+import { LongQueueUtils } from "./long-queue.utils.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { CancelCallButton } from "../buttons/buttons/cancel-call.button.ts";
 
@@ -458,12 +459,6 @@ export namespace DisplayUtils {
 		// Add header if present
 		if (queue.header) parts.push(`${queue.header}\n`);
 
-		// Extra note while the queue is long
-		const queueLength = store.dbMembers().filter(member => member.queueId === queue.id).size;
-		if (queue.longQueueSize && queueLength > queue.longQueueSize) {
-			parts.push(`⚠️ ${bold("Long queue:")} ${queue.longQueueNote}\n`);
-		}
-
 		// Queue status section
 		if (queue.lockToggle) {
 			parts.push("- Queue is locked.");
@@ -539,6 +534,11 @@ export namespace DisplayUtils {
 				`Called by: <@${activeCall.calledBy}>`,
 				`Deadline: <t:${activeCall.expiresAt / 1000n}:R>`
 			);
+		}
+
+		// Extra note while the queue is long. Last, so it's right above the names.
+		if (LongQueueUtils.isLong(store, queue)) {
+			parts.push(`\n⚠️ ${bold("Long queue:")} ${queue.longQueueNote}`);
 		}
 		return parts.join("\n");
 	}

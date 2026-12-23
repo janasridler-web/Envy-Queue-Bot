@@ -6,7 +6,7 @@
     "setup": "npm ci",
     "start": "node --loader @swc-node/register/esm --no-warnings --enable-source-maps --env-file-if-exists .env src/index.ts",
     "lint": "eslint src --fix",
-    "test": "node --loader @swc-node/register/esm --no-warnings --test --test-force-exit test/waitlist.test.ts"
+    "test": "node --loader @swc-node/register/esm --no-warnings --test --test-force-exit test/waitlist.test.ts && node --experimental-transform-types --disable-warning=ExperimentalWarning --test --test-force-exit \"tests/*.test.mjs\""
   },
   "type": "module",
   "devDependencies": {

@@ -1,5 +1,6 @@
 import { CallNextUtils } from "./call-next.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
+import { LongQueueUtils } from "./long-queue.utils.ts";
 import { ReadyCheckUtils } from "./ready-check.utils.ts";
 
 /** Runs everything about calls, holds and ready checks that depends on time. */
@@ -23,6 +24,7 @@ export namespace WaitlistUtils {
 				HoldUtils.expireHolds,
 				ReadyCheckUtils.expireChecks,
 				ReadyCheckUtils.sendDueChecks,
+				LongQueueUtils.updateDisplays,
 			]) {
 				try {
 					await step();

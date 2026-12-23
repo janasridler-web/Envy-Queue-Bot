@@ -92,6 +92,8 @@ export namespace Client {
 
 			WaitlistUtils.start();
 
+			await ScheduleUtils.catchUpPriority();
+
 			ClientUtils.checkForOfflineVoiceChanges();
 
 			ClientUtils.checkForPatchNotes();

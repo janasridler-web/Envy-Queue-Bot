@@ -7,6 +7,7 @@ import {
 	DisplayUpdateType,
 	MemberDisplayType,
 	MemberRemovalReason,
+	MissedType,
 	PullMessageDisplayType,
 	ScheduleCommand,
 	Scope,
@@ -38,6 +39,9 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	// "Holding for someone". 0 holds per day turns it off.
 	holdMinutes: integer("hold_minutes").$type<bigint>().notNull().default(30n),
 	holdsPerDay: integer("holds_per_day").$type<bigint>().notNull().default(0n),
+
+	// Where ready checks go if someone blocks DMs. null = the queue's own channel.
+	readyCheckChannelId: text("ready_check_channel_id").$type<Snowflake>(),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -80,6 +84,7 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	readyCheckMinutes: integer("ready_check_minutes").$type<bigint>(), // null = no ready checks
 	readyCheckAnswerMinutes: integer("ready_check_answer_minutes").$type<bigint>().notNull().default(10n),
 	longQueueSize: integer("long_queue_size").$type<bigint>(),
+	longQueueWaitMinutes: integer("long_queue_wait_minutes").$type<bigint>(),
 	longQueueNote: text("long_queue_note"),
 }),
 (table) => ({
@@ -164,6 +169,8 @@ export const SCHEDULE_TABLE = sqliteTable("schedule", ({
 	timezone: text("timezone").default(process.env.DEFAULT_SCHEDULE_TIMEZONE),
 	messageChannelId: text("message_channel_id").$type<Snowflake>(),
 	reason: text("reason"),
+	// when it last ran, was created or was edited; used to catch up on priority changes missed while offline
+	lastRunAt: integer("last_run_at").$type<bigint>().$defaultFn(() => BigInt(Date.now())),
 }),
 (table) => ({
 	unq: unique().on(table.queueId, table.command, table.cron, table.timezone, table.subjectId),
@@ -218,6 +225,8 @@ export const PRIORITIZED_TABLE = sqliteTable("prioritized", ({
 	subjectId: text("subject_id").$type<Snowflake>().notNull(),
 	isRole: integer("is_role", { mode: "boolean" }).notNull(),
 	priorityOrder: integer("priority_order").$type<bigint>().notNull().default(5n),
+	// added by a schedule, so a schedule may remove it again
+	isScheduled: integer("is_scheduled", { mode: "boolean" }).notNull().default(false),
 	reason: text("reason"),
 }),
 (table) => ({
@@ -342,6 +351,25 @@ export const HOLD_TABLE = sqliteTable("hold", ({
 }));
 
 export type DbHold = typeof HOLD_TABLE.$inferSelect;
+
+
+// Every call and ready check someone didn't answer, for /afk statistics
+export const MISSED_TABLE = sqliteTable("missed", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	type: text("type").$type<MissedType>().notNull(),
+	// names, so the record still makes sense after a queue is deleted
+	queueNames: text("queue_names").notNull(),
+	calledBy: text("called_by").$type<Snowflake>(),
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	guildTypeTimeIndex: index("missed_guild_id_type_time_index").on(table.guildId, table.type, table.time),
+}));
+
+export type DbMissed = typeof MISSED_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

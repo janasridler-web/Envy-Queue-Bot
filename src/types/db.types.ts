@@ -7,6 +7,11 @@ export enum Scope {
 	None = "none",
 }
 
+export enum MissedType {
+	Call = "call",
+	ReadyCheck = "ready_check",
+}
+
 export enum ScheduleCommand {
 	Clear = "clear",
 	Pull = "pull",
@@ -79,4 +84,4 @@ export enum PullMessageDisplayType {
 	Public = "public",
 }
 
-export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime" | "logChannelId" | "logScope" | "holdMinutes" | "holdsPerDay">;
+export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime" | "logChannelId" | "logScope" | "holdMinutes" | "holdsPerDay" | "readyCheckChannelId">;

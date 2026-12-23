@@ -332,7 +332,7 @@ export class ScheduleCommand extends AdminCommand {
 				.setColor(Color.Gold)
 				.addFields(
 					{ name: "prioritize_add", value: "Select a `mentionable` (Discord role or user). Optional `priority_order` defaults to 5; lower numbers are served first. Existing rules are not overwritten. Use `/prioritize update` to edit an active rule." },
-					{ name: "prioritize_remove", value: "Select the same role or user. Do not supply priority_order. Removes that target's matching rule (even if added manually), not its queue members or Discord roles. Other priority rules remain effective." },
+					{ name: "prioritize_remove", value: "Select the same role or user. Do not supply priority_order. Removes that target's rule only if a schedule added it, so priority set by an admin stays. Does not remove its queue members or Discord roles. Other priority rules remain effective." },
 					{ name: "Example: daily VIP priority, Singapore time", value: "For both schedules select `queues:Trading`, `cron:Custom`, `timezone:asia/singapore`, `mentionable:@VIP`.\nAdd: `command:prioritize_add`, `custom_cron:0 9 * * *`, `priority_order:1`.\nRemove: `command:prioritize_remove`, `custom_cron:0 10 * * *`." },
 					{ name: "Notes", value: "One target per schedule; create separate schedules for more targets. Recurring actions are independent; missed runs while offline are not replayed. Optional message_channel sends notifications only when a priority changes (no pings)." },
 					{ name: "Cron examples", value: "`*/15 * * * *` — every 15 minutes\n`0 9 * * 1-5` — weekdays at 9 AM\n[More cron examples](https://crontab.guru/examples.html)" },

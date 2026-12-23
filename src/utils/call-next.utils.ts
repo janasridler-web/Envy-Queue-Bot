@@ -15,13 +15,14 @@ import { and, eq, gt, lte } from "drizzle-orm";
 import { db } from "../db/db.ts";
 import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import { MemberRemovalReason } from "../types/db.types.ts";
+import { MemberRemovalReason, MissedType } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queueMention } from "./string.utils.ts";
 
 const MINUTE_MS = 60_000n;
@@ -211,7 +212,9 @@ export namespace CallNextUtils {
 					reason: MemberRemovalReason.Kicked,
 					by: { userId: call.userId },
 					force: true,
+					quiet: true,
 				});
+				await StatisticsUtils.recordMissed(store, MissedType.Call, call.userId, [queue], call.calledBy);
 				const jsMember = await store.jsMember(call.userId);
 				await jsMember?.send(`You didn't answer a call in time, so you were removed from the ${queueMention(queue)} queue in ${bold(escapeMarkdown(guild.name))}. You can join again any time.`).catch(() => null);
 			}

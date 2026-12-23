@@ -15,8 +15,8 @@ import { MemberUtils } from "./member.utils.ts";
 import { map } from "./misc.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
 import { QueueUtils } from "./queue.utils.ts";
-import { normalizeScheduleCron } from "./schedule-cron.utils.ts";
-import { resolveSchedulePriority } from "./schedule-priority.utils.ts";
+import { findLastRun, normalizeScheduleCron } from "./schedule-cron.utils.ts";
+import { isPrioritySchedule, resolveSchedulePriority } from "./schedule-priority.utils.ts";
 import { mentionableMention, queueMention } from "./string.utils.ts";
 
 export namespace ScheduleUtils {
@@ -59,7 +59,7 @@ export namespace ScheduleUtils {
 					if (!Object.keys(fields).length) return;
 					if ("cron" in fields) validateCron(fields.cron);
 					if ("timezone" in fields) validateTimezone(fields.timezone);
-					return { schedule, fields: { ...fields, ...validatePriority(fields.command ?? schedule.command, fields, schedule) } };
+					return { schedule, fields: { lastRunAt: BigInt(Date.now()), ...fields, ...validatePriority(fields.command ?? schedule.command, fields, schedule) } };
 				});
 				return compact(validated).map(({ schedule, fields }) => {
 					const result = store.updateSchedule({ ...fields, id: schedule.id });
@@ -136,6 +136,34 @@ export namespace ScheduleUtils {
 		console.timeEnd(`Loaded ${dbSchedules.length} schedules`);
 	}
 
+	/**
+	 * Applies priority changes that were due while the bot was offline.
+	 * Only the latest one counts for each queue and target, so "add" then "remove" ends up removed.
+	 */
+	export async function catchUpPriority() {
+		const now = Date.now();
+		const latest = new Map<string, { schedule: DbSchedule, time: number, missed: boolean }>();
+		for (const schedule of Queries.selectAllSchedules()) {
+			if (!isPrioritySchedule(schedule.command) || schedule.lastRunAt === null) continue;
+			const lastRun = Number(schedule.lastRunAt);
+			const missedAt = findLastRun(schedule.cron, schedule.timezone ?? process.env.DEFAULT_SCHEDULE_TIMEZONE, lastRun, now);
+			const time = missedAt ?? lastRun;
+			const key = `${schedule.queueId}:${schedule.subjectId}`;
+			if (!latest.has(key) || time > latest.get(key).time) {
+				latest.set(key, { schedule, time, missed: missedAt !== undefined });
+			}
+		}
+		for (const { schedule, missed } of latest.values()) {
+			if (!missed) continue;
+			try {
+				await executeScheduledCommand(schedule.guildId, schedule.id);
+			}
+			catch (e) {
+				console.error(`Failed to catch up on schedule ${schedule.id} (${schedule.command}):`, (e as Error).message);
+			}
+		}
+	}
+
 	function registerWithCronLibrary(schedule: DbSchedule) {
 		scheduleIdToScheduleTask.set(
 			schedule.id,
@@ -155,6 +183,9 @@ export namespace ScheduleUtils {
 		const context = await getScheduleContext(guildId, scheduleId) as { store: Store, queue: DbQueue, schedule: DbSchedule };
 		if (!context) return;
 		const { store, queue, schedule } = context;
+		if (isPrioritySchedule(schedule.command)) {
+			store.updateSchedule({ id: schedule.id, lastRunAt: BigInt(Date.now()) });
+		}
 
 		switch (schedule.command) {
 			case ScheduleCommand.Clear:

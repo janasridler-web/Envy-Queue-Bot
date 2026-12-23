@@ -52,7 +52,7 @@ test("schedule visibility migration, queue commands, actual displays and hidden 
 		const messages = new Map();
 		let serial = 444444444444444444n;
 		const guild = {
-			id: guildId, members: { fetchMe: async () => ({ id: "555555555555555555" }), fetch: async id => ({ id, roles: { cache: new Set() } }), cache: new Map() },
+			id: guildId, members: { fetchMe: async () => ({ id: "555555555555555555" }), fetch: async id => ({ id, user: { id, username: `user_${id}` }, roles: { cache: new Set() } }), cache: new Map() },
 			channels: { fetch: async () => channel }, roles: { cache: new Map() },
 		};
 		const channel = {
@@ -115,9 +115,9 @@ test("schedule visibility migration, queue commands, actual displays and hidden 
 		const adminResponses = [];
 		await new ScheduleCommand().schedule_get({ store, respond: async result => adminResponses.push(result) }, select([1n]));
 		assert.ok(JSON.stringify(adminResponses[0].embeds.map(e => e.toJSON())).includes("prioritize_add"));
-		await ScheduleUtils.executeScheduledCommand(guildId, 1n);
-		assert.equal(store.dbMembers().first().priorityOrder, 5n);
 		await ScheduleUtils.executeScheduledCommand(guildId, 2n);
+		assert.equal(store.dbMembers().first().priorityOrder, 5n);
+		await ScheduleUtils.executeScheduledCommand(guildId, 3n);
 		assert.equal(store.dbMembers().first().priorityOrder, null);
 		assert.equal(store.dbQueues().get(1n).scheduleDisplayToggle, false);
 		Db.reload();

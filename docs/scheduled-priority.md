@@ -15,9 +15,9 @@ Both commands are admin-only, use the existing cron/timezone system, and accept 
 - `message_channel`: optional notification on actual change; mentions do not ping.
 - Existing `cron`, `custom_cron`, `timezone`, `queues` options work as before.
 
-A repeated add preserves any already existing rule and its priority order; a repeated remove is a no-op when the rule does not exist. A remove deletes the matching priority rule even if it was initially created manually. Removing a role priority does not remove independently configured user or other-role priority. Current waiting members are re-evaluated by the existing priority system, and future members use the same rules. Nobody is removed from the queue by this action.
+A repeated add preserves any already existing rule and its priority order; a repeated remove is a no-op when the rule does not exist. A remove only deletes a rule that a schedule added. Priority set by an admin is never overwritten or removed. Removing a role priority does not remove independently configured user or other-role priority. Current waiting members are re-evaluated by the existing priority system, and future members use the same rules. Nobody is removed from the queue by this action.
 
-The add and remove are independent recurring schedules; there is no implied expiry or paired automatic removal. A stopped bot does not replay missed cron executions. Schedule another action for each additional target. The remaining lifecycle commands are described below.
+The add and remove are independent recurring schedules; there is no implied expiry or paired automatic removal. If the bot was offline when a priority change was due, it applies the latest missed change when it starts (looking back up to 35 days). Other scheduled commands are not replayed. Schedule another action for each additional target. The remaining lifecycle commands are described below.
 
 ### Manage priority schedules
 

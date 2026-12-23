@@ -130,6 +130,8 @@ export namespace MemberUtils {
 		by?: MemberDeleteBy,
 		messageChannelId?: Snowflake;
 		destinationChannelId?: Snowflake;
+		// skip the pull message and its log
+		quiet?: boolean,
 		force?: boolean,
 		dmMember?: boolean,
 	}) {
@@ -157,7 +159,7 @@ export namespace MemberUtils {
 				}
 			}
 
-			if ([MemberRemovalReason.Pulled, MemberRemovalReason.Kicked].includes(reason)) {
+			if ([MemberRemovalReason.Pulled, MemberRemovalReason.Kicked].includes(reason) && !options.quiet) {
 				const messageToSend = await describePulledMembers(store, queue, deleted, reason);
 				let link;
 

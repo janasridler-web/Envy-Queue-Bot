@@ -61,8 +61,8 @@ export namespace PriorityUtils {
 		return result;
 	}
 
-	// Scheduled operations are intentionally idempotent: an existing entry (including
-	// a manually configured one) is not overwritten, and removing an absent entry is safe.
+	// Scheduled operations are idempotent. An existing entry is not overwritten, and only
+	// entries added by a schedule are removed, so priority set by an admin is never touched.
 	export async function applyScheduledPriority(store: Store, queue: DbQueue, target: Pick<DbSchedule, "subjectId" | "isRole" | "priorityOrder">, add: boolean, reason?: string): Promise<boolean> {
 		if (queue.guildId !== store.guild.id) throw new Error("Scheduled priority target does not belong to this server.");
 
@@ -77,11 +77,12 @@ export namespace PriorityUtils {
 					isRole: target.isRole,
 					priorityOrder: target.priorityOrder ?? DEFAULT_SCHEDULE_PRIORITY_ORDER,
 					reason,
+					isScheduled: true,
 				});
 				if (!inserted) throw new Error("Could not insert the scheduled priority entry.");
 				return true;
 			}
-			return existing ? Boolean(store.deletePrioritized({ id: existing.id })) : false;
+			return existing?.isScheduled ? Boolean(store.deletePrioritized({ id: existing.id })) : false;
 		});
 
 		if (changed) await reEvaluatePrioritized(store, [queue.id]);

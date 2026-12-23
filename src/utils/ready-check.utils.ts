@@ -6,7 +6,10 @@ import {
 	ButtonStyle,
 	channelMention,
 	type Guild,
+	type GuildMember,
 	type GuildTextBasedChannel,
+	type MessageCreateOptions,
+	PermissionFlagsBits,
 	type Snowflake,
 	userMention,
 } from "discord.js";
@@ -16,18 +19,20 @@ import { groupBy, uniq } from "lodash-es";
 import { db } from "../db/db.ts";
 import { type DbQueue, type DbReadyCheck, MEMBER_TABLE, QUEUE_TABLE, READY_CHECK_TABLE } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import { MemberRemovalReason } from "../types/db.types.ts";
+import { MemberRemovalReason, MissedType } from "../types/db.types.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queuesMention } from "./string.utils.ts";
 
 const MINUTE_MS = 60_000n;
 
 /**
  * Asks people who haven't used the bot for a while whether they're still waiting, and removes them if they don't answer.
- * Checks are sent by DM. If someone blocks DMs, theirs goes in the queue's channel instead.
+ * Checks are sent by DM. If someone blocks DMs, theirs goes in the channel set with `/waitlist check-channel`,
+ * or in the queue's channel if none is set or that person can't see it.
  */
 export namespace ReadyCheckUtils {
 	export const HERE_ID = "ready-here";
@@ -104,8 +109,7 @@ export namespace ReadyCheckUtils {
 			}
 			catch {
 				// They block DMs
-				const channel = await store.jsChannel(channelId) as GuildTextBasedChannel;
-				message = await channel.send({
+				message = await sendToFallback(store, jsMember, channelId, {
 					content: `${userMention(userId)} ${text}`,
 					components,
 					allowedMentions: { parse: [], users: [userId] },
@@ -143,12 +147,16 @@ export namespace ReadyCheckUtils {
 				reason: MemberRemovalReason.Kicked,
 				by: { userId },
 				force: true,
+				quiet: true,
 			});
+			await StatisticsUtils.recordMissed(store, MissedType.ReadyCheck, userId, queues);
 			const text = `didn't answer the ready check, so you were removed from ${queuesMention(queues)}. You can join again any time.`;
 			const jsMember = await store.jsMember(userId);
 			await jsMember?.send(`You ${text}`).catch(async () => {
-				const channel = await store.jsChannel(getDisplayChannelId(store, queues)) as GuildTextBasedChannel;
-				await channel?.send({ content: `${userMention(userId)} you ${text}`, allowedMentions: { parse: [] } }).catch(() => null);
+				await sendToFallback(store, jsMember, getDisplayChannelId(store, queues), {
+					content: `${userMention(userId)} you ${text}`,
+					allowedMentions: { parse: [] },
+				}).catch(() => null);
 			});
 		}
 	}
@@ -197,6 +205,24 @@ export namespace ReadyCheckUtils {
 			db.update(READY_CHECK_TABLE).set({ expiresAt: BigInt(Date.now()) + minutes * MINUTE_MS })
 				.where(eq(READY_CHECK_TABLE.id, check.id)).run();
 		}
+	}
+
+	/** Tries the configured channel first, then the queue's own channel. */
+	async function sendToFallback(store: Store, jsMember: GuildMember, queueChannelId: Snowflake, message: MessageCreateOptions) {
+		const { readyCheckChannelId } = store.dbGuild();
+		if (readyCheckChannelId) {
+			try {
+				const channel = await store.guild.channels.fetch(readyCheckChannelId) as GuildTextBasedChannel;
+				if (channel?.permissionsFor(jsMember)?.has(PermissionFlagsBits.ViewChannel)) {
+					return await channel.send(message);
+				}
+			}
+			catch {
+				// deleted, or the bot can't post there
+			}
+		}
+		const channel = await store.jsChannel(queueChannelId) as GuildTextBasedChannel;
+		return await channel.send(message);
 	}
 
 	function getDisplayChannelId(store: Store, queues: DbQueue[]) {

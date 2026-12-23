@@ -135,6 +135,10 @@ export class HelpCommand extends EveryoneCommand {
 						value: "Manage admin users and roles",
 					},
 					{
+						name: commandMention("afk", "statistics"),
+						value: "Show who misses the most calls and ready checks",
+					},
+					{
 						name: commandMention("blacklist", "get"),
 						value: "Blacklist a user or role from queues",
 					},

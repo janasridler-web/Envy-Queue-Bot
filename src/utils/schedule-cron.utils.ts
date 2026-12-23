@@ -1,4 +1,11 @@
+import { createRequire } from "node:module";
+
 import { validate } from "node-cron";
+
+// The same matcher the scheduler uses, so both always agree
+const TimeMatcher = createRequire(import.meta.url)("node-cron/src/time-matcher.js");
+const MINUTE_MS = 60_000;
+const MAX_LOOKBACK_MS = 35 * 24 * 60 * MINUTE_MS;
 
 /**
  * node-cron 3.0.3 filters range steps with value % step === 0.
@@ -38,4 +45,13 @@ export function normalizeScheduleCron(expression: string): string {
 	const normalized = fields.join(" ");
 	if (!validate(normalized)) throw new Error("Invalid cron");
 	return normalized;
+}
+
+/** The latest time a schedule was due after `from` and up to `to`, or undefined if it wasn't. Looks back 35 days at most. */
+export function findLastRun(expression: string, timezone: string | undefined, from: number, to: number): number | undefined {
+	const matcher = new TimeMatcher(normalizeScheduleCron(expression), timezone);
+	const earliest = Math.max(from, to - MAX_LOOKBACK_MS);
+	for (let time = Math.floor(to / MINUTE_MS) * MINUTE_MS; time > earliest; time -= MINUTE_MS) {
+		if (matcher.match(new Date(time))) return time;
+	}
 }

@@ -46,6 +46,7 @@ import { RejoinCooldownPeriodOption } from "./options/rejoin-cooldown-period.opt
 import { RejoinGracePeriodOption } from "./options/rejoin-grace-period.option.ts";
 import { RoleInQueueOption } from "./options/role-in-queue.option.ts";
 import { RoleOnPullOption } from "./options/role-on-pull.option.ts";
+import { ScheduleDisplayToggleOption } from "./options/schedule-display-toggle.option.ts";
 import { ScheduleOption } from "./options/schedule.option.ts";
 import { SchedulesOption } from "./options/schedules.option.ts";
 import { SizeOption } from "./options/size.option.ts";
@@ -105,6 +106,7 @@ export const OPTIONS = new Collection<string, BaseOption>([
 	[RejoinGracePeriodOption.ID, new RejoinGracePeriodOption()],
 	[RoleInQueueOption.ID, new RoleInQueueOption()],
 	[RoleOnPullOption.ID, new RoleOnPullOption()],
+	[ScheduleDisplayToggleOption.ID, new ScheduleDisplayToggleOption()],
 	[ScheduleOption.ID, new ScheduleOption()],
 	[SchedulesOption.ID, new SchedulesOption()],
 	[SizeOption.ID, new SizeOption()],

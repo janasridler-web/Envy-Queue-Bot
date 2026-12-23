@@ -52,15 +52,23 @@ export class ScheduleOption extends CustomOption {
 
 		const suggestions: UIOption[] = [];
 		for (const schedule of schedules.values()) {
-			const scope = schedule.queueId ? `${queues.get(schedule.queueId).name} queue` : "All queues";
-			const humanReadableSchedule = lowerFirst(cronstrue.toString(schedule.cron));
-			const timezone = schedule.timezone ? `(${schedule.timezone})` : "";
-			const reason = schedule.reason ? ` - ${schedule.reason}` : "";
 			suggestions.push({
-				name: `${scope} will ${schedule.command} ${humanReadableSchedule} ${timezone}${reason}`.trimEnd(),
+				name: ScheduleOption.label(inter, schedule, queues.get(schedule.queueId)?.name),
 				value: schedule.id.toString(),
 			});
 		}
 		return suggestions;
+	}
+
+	static label(inter: AutocompleteInteraction | SlashInteraction, schedule: DbSchedule, queueName?: string) {
+		const scope = queueName ? `${queueName} queue` : "All queues";
+		const cron = lowerFirst(cronstrue.toString(schedule.cron));
+		const timezone = schedule.timezone ? ` (${schedule.timezone})` : "";
+		const reason = schedule.reason ? ` - ${schedule.reason}` : "";
+		const targetName = schedule.isRole
+			? inter.guild.roles.cache.get(schedule.subjectId)?.name
+			: inter.guild.members.cache.get(schedule.subjectId)?.displayName;
+		const target = schedule.subjectId ? ` ${schedule.isRole ? "role" : "user"}: ${(targetName ?? schedule.subjectId).slice(0, 25)}` : "";
+		return `#${schedule.id} ${schedule.command}${target} · ${scope.slice(0, 25)} · ${cron}${timezone}${reason}`.slice(0, 100);
 	}
 }

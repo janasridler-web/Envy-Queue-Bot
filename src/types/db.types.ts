@@ -14,6 +14,8 @@ export enum ScheduleCommand {
 	Shuffle = "shuffle",
 	Lock = "lock",
 	Unlock = "unlock",
+	PrioritizeAdd = "prioritize_add",
+	PrioritizeRemove = "prioritize_remove",
 }
 
 export enum Color {

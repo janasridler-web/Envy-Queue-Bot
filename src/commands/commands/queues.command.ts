@@ -24,6 +24,7 @@ import { RejoinGracePeriodOption } from "../../options/options/rejoin-grace-peri
 import { RequireMessageToJoinOption } from "../../options/options/require-message-to-join.option.ts";
 import { RoleInQueueOption } from "../../options/options/role-in-queue.option.ts";
 import { RoleOnPullOption } from "../../options/options/role-on-pull.option.ts";
+import { ScheduleDisplayToggleOption } from "../../options/options/schedule-display-toggle.option.ts";
 import { SizeOption } from "../../options/options/size.option.ts";
 import { TimestampTypeOption } from "../../options/options/timestamp-type.option.ts";
 import { VoiceDestinationChannelOption } from "../../options/options/voice-destination-channel.option.ts";
@@ -140,6 +141,7 @@ export class QueuesCommand extends AdminCommand {
 		requireMessageToJoin: new RequireMessageToJoinOption({ description: "Require a message to join the queue" }),
 		roleInQueue: new RoleInQueueOption({ description: "Role to assign members of the queue" }),
 		roleOnPull: new RoleOnPullOption({ description: "Role to assign members when they are pulled" }),
+		scheduleDisplayToggle: new ScheduleDisplayToggleOption({ description: "Show scheduled commands in the queue display (does not affect execution)" }),
 		size: new SizeOption({ description: "Limit the size of the queue" }),
 		timestampType: new TimestampTypeOption({ description: "Format of timestamps on displays" }),
 		voiceOnlyToggle: new VoiceOnlyToggleOption({ description: "Toggle whether queue is restricted to members in source voice channel" }),
@@ -169,6 +171,7 @@ export class QueuesCommand extends AdminCommand {
 				requireMessageToJoin: QueuesCommand.ADD_OPTIONS.requireMessageToJoin.get(inter),
 				roleInQueueId: QueuesCommand.ADD_OPTIONS.roleInQueue.get(inter)?.id,
 				roleOnPullId: QueuesCommand.ADD_OPTIONS.roleOnPull.get(inter)?.id,
+				scheduleDisplayToggle: QueuesCommand.ADD_OPTIONS.scheduleDisplayToggle.get(inter),
 				size: QueuesCommand.ADD_OPTIONS.size.get(inter),
 				timestampType: QueuesCommand.ADD_OPTIONS.timestampType.get(inter),
 				voiceOnlyToggle: QueuesCommand.ADD_OPTIONS.voiceOnlyToggle.get(inter),
@@ -208,6 +211,7 @@ export class QueuesCommand extends AdminCommand {
 		requireMessageToJoin: new RequireMessageToJoinOption({ description: "Require a message to join the queue" }),
 		roleInQueue: new RoleInQueueOption({ description: "Role to assign members of the queue" }),
 		roleOnPull: new RoleOnPullOption({ description: "Role to assign members when they are pulled" }),
+		scheduleDisplayToggle: new ScheduleDisplayToggleOption({ description: "Show scheduled commands in the queue display (does not affect execution)" }),
 		size: new SizeOption({ description: "Limit the size of the queue" }),
 		timestampType: new TimestampTypeOption({ description: "How to display timestamps" }),
 		voiceOnlyToggle: new VoiceOnlyToggleOption({ description: "Toggle whether queue is restricted to members in source voice channel" }),
@@ -236,6 +240,7 @@ export class QueuesCommand extends AdminCommand {
 			requireMessageToJoin: QueuesCommand.SET_OPTIONS.requireMessageToJoin.get(inter),
 			roleInQueueId: QueuesCommand.SET_OPTIONS.roleInQueue.get(inter)?.id,
 			roleOnPullId: QueuesCommand.SET_OPTIONS.roleOnPull.get(inter)?.id,
+			scheduleDisplayToggle: QueuesCommand.SET_OPTIONS.scheduleDisplayToggle.get(inter),
 			size: QueuesCommand.SET_OPTIONS.size.get(inter),
 			timestampType: QueuesCommand.SET_OPTIONS.timestampType.get(inter),
 			voiceOnlyToggle: QueuesCommand.SET_OPTIONS.voiceOnlyToggle.get(inter),
@@ -301,6 +306,7 @@ export class QueuesCommand extends AdminCommand {
 			{ name: RequireMessageToJoinOption.ID, value: QUEUE_TABLE.requireMessageToJoin.name },
 			{ name: RoleInQueueOption.ID, value: QUEUE_TABLE.roleInQueueId.name },
 			{ name: RoleOnPullOption.ID, value: QUEUE_TABLE.roleOnPullId.name },
+			{ name: ScheduleDisplayToggleOption.ID, value: QUEUE_TABLE.scheduleDisplayToggle.name },
 			{ name: SizeOption.ID, value: QUEUE_TABLE.size.name },
 			{ name: TimestampTypeOption.ID, value: QUEUE_TABLE.timestampType.name },
 			{ name: VoiceOnlyToggleOption.ID, value: QUEUE_TABLE.voiceOnlyToggle.name },

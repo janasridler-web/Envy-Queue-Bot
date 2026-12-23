@@ -100,11 +100,13 @@ export function commandMention(commandName: string, subcommandName?: string) {
 }
 
 export function scheduleMention(schedule: DbSchedule) {
-	const command = upperFirst(schedule.command);
+	const command = schedule.subjectId
+		? `${schedule.command === "prioritize_add" ? "Prioritize" : "Un-prioritize"} ${mentionableMention(schedule)}${schedule.priorityOrder == null ? "" : ` (order ${schedule.priorityOrder})`}`
+		: `${upperFirst(schedule.command)}s`;
 	const humanReadableSchedule = bold(lowerFirst(cronstrue.toString(schedule.cron)));
 	const timezone = schedule.timezone ? `(${schedule.timezone})` : "";
 	const reason = schedule.reason ? ` - ${schedule.reason}` : "";
-	return `${command}s ${humanReadableSchedule} ${timezone}${reason}`.trimEnd() + ".";
+	return `${command} ${humanReadableSchedule} ${timezone}${reason}`.trimEnd() + ".";
 }
 
 export function timeMention(seconds: bigint) {

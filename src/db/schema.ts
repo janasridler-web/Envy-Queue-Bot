@@ -69,6 +69,7 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	requireMessageToJoin: integer("require_message_to_join", { mode: "boolean" }).default(false),
 	roleInQueueId: text("role_in_queue_id").$type<Snowflake>(),
 	roleOnPullId: text("role_on_pull_id").$type<Snowflake>(),
+	scheduleDisplayToggle: integer("schedule_display_toggle", { mode: "boolean" }).notNull().default(true),
 	size: integer("size").$type<bigint>(),
 	timestampType: text("time_display_type").$type<TimestampType>().default(TimestampType.Off),
 	voiceDestinationChannelId: text("voice_destination_channel_id").$type<Snowflake>(),
@@ -156,12 +157,16 @@ export const SCHEDULE_TABLE = sqliteTable("schedule", ({
 	queueId: integer("queue_id").$type<bigint>().notNull().references(() => QUEUE_TABLE.id, { onDelete: "cascade" }),
 	command: text("command").notNull().$type<ScheduleCommand>(),
 	cron: text("cron").notNull(),
+	// Empty subject identifies schedules that do not target a user or role.
+	subjectId: text("subject_id").$type<Snowflake>().notNull().default(""),
+	isRole: integer("is_role", { mode: "boolean" }).notNull().default(false),
+	priorityOrder: integer("priority_order").$type<bigint>(),
 	timezone: text("timezone").default(process.env.DEFAULT_SCHEDULE_TIMEZONE),
 	messageChannelId: text("message_channel_id").$type<Snowflake>(),
 	reason: text("reason"),
 }),
 (table) => ({
-	unq: unique().on(table.queueId, table.command, table.cron, table.timezone),
+	unq: unique().on(table.queueId, table.command, table.cron, table.timezone, table.subjectId),
 	guildIdIndex: index("schedule_guild_id_index").on(table.guildId),
 }));
 

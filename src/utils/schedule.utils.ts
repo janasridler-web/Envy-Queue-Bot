@@ -1,7 +1,8 @@
 import type { Collection, Snowflake } from "discord.js";
 import { compact, isEmpty, uniq } from "lodash-es";
-import { schedule as cron, type ScheduledTask, validate } from "node-cron";
+import { schedule as cron, type ScheduledTask } from "node-cron";
 
+import { db } from "../db/db.ts";
 import { Queries } from "../db/queries.ts";
 import { type DbQueue, type DbSchedule, type NewSchedule } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
@@ -9,21 +10,26 @@ import { DisplayUpdateType, MemberRemovalReason, ScheduleCommand } from "../type
 import { type ArrayOrCollection, LOWER_TIMEZONES } from "../types/misc.types.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
-import { InvalidCronError } from "./error.utils.ts";
+import { CustomError, InvalidCronError, ScheduleAlreadyExistsError, ScheduleNotFoundError } from "./error.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
 import { map } from "./misc.utils.ts";
+import { PriorityUtils } from "./priority.utils.ts";
 import { QueueUtils } from "./queue.utils.ts";
+import { normalizeScheduleCron } from "./schedule-cron.utils.ts";
+import { resolveSchedulePriority } from "./schedule-priority.utils.ts";
+import { mentionableMention, queueMention } from "./string.utils.ts";
 
 export namespace ScheduleUtils {
 	export function insertSchedules(store: Store, queues: ArrayOrCollection<bigint, DbQueue>, schedule: Omit<NewSchedule, "queueId">) {
 		// validate
 		validateCron(schedule.cron);
 		validateTimezone(schedule.timezone);
+		const target = validatePriority(schedule.command, schedule);
 
 		// insert into db and start cron task
 		const insertedSchedules = compact(
 			map(queues, (queue) => {
-				const insertedSchedule = store.insertSchedule({ queueId: queue.id, ...schedule });
+				const insertedSchedule = store.insertSchedule({ queueId: queue.id, ...schedule, ...target });
 				registerWithCronLibrary(insertedSchedule);
 				return insertedSchedule;
 			})
@@ -35,56 +41,56 @@ export namespace ScheduleUtils {
 		return { insertedSchedules, updatedQueueIds };
 	}
 
-	export function updateSchedules(store: Store, schedules: Collection<bigint, DbSchedule>, update: Partial<DbSchedule>) {
-		// validate
-		if (update.cron) validateCron(update.cron);
-		if (update.timezone) validateTimezone(update.timezone);
+	export function updateSchedules(
+		store: Store,
+		schedules: Collection<bigint, DbSchedule>,
+		update: Partial<DbSchedule> | ((schedule: DbSchedule) => Partial<DbSchedule>),
+	) {
+		// Re-read selected IDs so changes made while a select menu was open are not lost.
+		// Validate and commit the full batch before replacing any cron tasks.
+		let updatedSchedules: DbSchedule[];
+		try {
+			updatedSchedules = db.transaction(() => {
+				const current = store.dbSchedules();
+				const validated = schedules.map(selected => {
+					const schedule = current.get(selected.id);
+					if (!schedule) throw new ScheduleNotFoundError();
+					const fields = typeof update === "function" ? update(schedule) : update;
+					if (!Object.keys(fields).length) return;
+					if ("cron" in fields) validateCron(fields.cron);
+					if ("timezone" in fields) validateTimezone(fields.timezone);
+					return { schedule, fields: { ...fields, ...validatePriority(fields.command ?? schedule.command, fields, schedule) } };
+				});
+				return compact(validated).map(({ schedule, fields }) => {
+					const result = store.updateSchedule({ ...fields, id: schedule.id });
+					if (!result) throw new ScheduleNotFoundError();
+					return result;
+				});
+			});
+		}
+		catch (error) {
+			if ((error as Error).message.includes("UNIQUE constraint failed")) throw new ScheduleAlreadyExistsError();
+			throw error;
+		}
 
-		// update db and cron task
-		const updatedSchedules = compact(
-			schedules.map((schedule) => {
-				const updatedSchedule = store.updateSchedule({ id: schedule.id, ...update });
-				const task = scheduleIdToScheduleTask.get(updatedSchedule.id);
-				if (task) {
-					task.stop();
-					registerWithCronLibrary(updatedSchedule);
-				}
-				return updatedSchedule;
-			})
-		);
+		for (const schedule of updatedSchedules) {
+			stopScheduleTask(schedule.id);
+			registerWithCronLibrary(schedule);
+		}
 		const updatedQueueIds = uniq(updatedSchedules.map(schedule => schedule.queueId));
-
 		DisplayUtils.requestDisplaysUpdate({ store, queueIds: updatedQueueIds });
-
 		return { updatedSchedules, updatedQueueIds };
 	}
 
 	export function deleteSchedules(guildId: Snowflake, scheduleIds: bigint[], store?: Store) {
-		function deleteFn(id: bigint) {
-			if (store) {
-				return store.deleteSchedule({ id });
-			}
-			else {
-				return Queries.deleteSchedule({ guildId, id });
-			}
-		}
-
-		// delete from db and stop cron task
-		const deletedSchedules = compact(
-			scheduleIds.map((id) => {
-				const deletedSchedule = deleteFn(id);
-				const task = scheduleIdToScheduleTask.get(id);
-				if (task) {
-					task.stop();
-					scheduleIdToScheduleTask.delete(id);
-				}
-				return deletedSchedule;
-			})
-		);
+		if (store && store.guild.id !== guildId) throw new CustomError({ message: "Schedules must belong to this server." });
+		const deletedSchedules = db.transaction(() => compact(uniq(scheduleIds).map(id =>
+			store ? store.deleteSchedule({ id }) : Queries.deleteSchedule({ guildId, id })
+		)));
+		// Only stop tasks belonging to rows actually deleted in this server.
+		for (const schedule of deletedSchedules) stopScheduleTask(schedule.id);
 		const updatedQueueIds = uniq(deletedSchedules.map(schedule => schedule.queueId));
-
-		DisplayUtils.requestDisplaysUpdate({ store, queueIds: updatedQueueIds });
-
+		if (store) DisplayUtils.requestDisplaysUpdate({ store, queueIds: updatedQueueIds });
 		return { deletedSchedules, updatedQueueIds };
 	}
 
@@ -94,8 +100,25 @@ export namespace ScheduleUtils {
 
 	const scheduleIdToScheduleTask = new Map<bigint, ScheduledTask>();
 
+	function stopScheduleTask(id: bigint) {
+		scheduleIdToScheduleTask.get(id)?.stop();
+		scheduleIdToScheduleTask.delete(id);
+	}
+
+	function validatePriority(command: ScheduleCommand, input: Partial<DbSchedule>, previous?: DbSchedule) {
+		try {
+			return resolveSchedulePriority(command, input, previous);
+		}
+		catch (error) {
+			throw new CustomError({ message: (error as Error).message });
+		}
+	}
+
 	export function validateCron(cron: string) {
-		if (!validate(cron) || cron.split(" ").length !== 5) {
+		try {
+			normalizeScheduleCron(cron);
+		}
+		catch {
 			throw new InvalidCronError();
 		}
 	}
@@ -116,21 +139,19 @@ export namespace ScheduleUtils {
 	function registerWithCronLibrary(schedule: DbSchedule) {
 		scheduleIdToScheduleTask.set(
 			schedule.id,
-			cron(schedule.cron, async () => {
+			cron(normalizeScheduleCron(schedule.cron), async () => {
 				try {
 					await executeScheduledCommand(schedule.guildId, schedule.id);
 				}
 				catch (e) {
-					// const { message, stack } = e as Error;
-					// console.error("Failed to execute scheduled command:");
-					// console.error(`Error: ${message}`);
-					// console.error(`Stack Trace: ${stack}`);
+					console.error(`Failed to execute schedule ${schedule.id} (${schedule.command}):`, (e as Error).message);
 				}
 			}, { timezone: schedule.timezone ?? process.env.DEFAULT_SCHEDULE_TIMEZONE })
 		);
 	}
 
-	async function executeScheduledCommand(guildId: Snowflake, scheduleId: bigint) {
+	// Shared entry point used by cron and offline integration tests.
+	export async function executeScheduledCommand(guildId: Snowflake, scheduleId: bigint) {
 		const context = await getScheduleContext(guildId, scheduleId) as { store: Store, queue: DbQueue, schedule: DbSchedule };
 		if (!context) return;
 		const { store, queue, schedule } = context;
@@ -170,16 +191,34 @@ export namespace ScheduleUtils {
 			case ScheduleCommand.Unlock:
 				await QueueUtils.updateQueues(store, [queue], { ...queue, lockToggle: false });
 				break;
+			case ScheduleCommand.PrioritizeAdd:
+			case ScheduleCommand.PrioritizeRemove: {
+				const target = validatePriority(schedule.command, {}, schedule);
+				const add = schedule.command === ScheduleCommand.PrioritizeAdd;
+				const changed = await PriorityUtils.applyScheduledPriority(store, queue, target, add, schedule.reason);
+				if (changed && schedule.messageChannelId) {
+					const channel = await store.jsChannel(schedule.messageChannelId);
+					if (channel?.isSendable()) {
+						await channel.send({
+							content: `${add ? "Prioritized" : "Un-prioritized"} ${mentionableMention(target)} in the ${queueMention(queue)} queue.${add ? ` Priority order: ${target.priorityOrder}.` : ""}`,
+							allowedMentions: { parse: [] },
+						});
+					}
+				}
+				break;
+			}
 		}
 	}
 
 	async function getScheduleContext(guildId: Snowflake, scheduleId: bigint) {
 		const schedule = Queries.selectSchedule({ id: scheduleId });
 		if (!schedule) {
-			deleteSchedules(guildId, [scheduleId]);
+			stopScheduleTask(scheduleId);
 			return;
 		}
+		if (schedule.guildId !== guildId) return;
 		const queue = Queries.selectQueue({ guildId: schedule.guildId, id: schedule.queueId });
+		if (!queue) return;
 		const guild = await ClientUtils.getGuild(schedule.guildId);
 		if (!guild) return;
 		const store = new Store(guild);

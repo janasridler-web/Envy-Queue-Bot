@@ -1,8 +1,10 @@
 import { Collection } from "discord.js";
 
+import { MAX_SELECT_MENU_OPTIONS } from "../../types/handler.types.ts";
 import type { DbSchedule } from "../../db/schema.ts";
 import type { AutocompleteInteraction, SlashInteraction } from "../../types/interaction.types.ts";
 import { CHOICE_ALL, CHOICE_SOME } from "../../types/parsing.types.ts";
+import { ScheduleNotFoundError } from "../../utils/error.utils.ts";
 import { SelectMenuTransactor } from "../../utils/message-utils/select-menu-transactor.ts";
 import { CustomOption } from "../base-option.ts";
 import { ScheduleOption } from "./schedule.option.ts";
@@ -40,10 +42,15 @@ export class SchedulesOption extends CustomOption {
 	protected async getViaSelectMenu(inter: SlashInteraction, schedules: Collection<bigint, DbSchedule>): Promise<Collection<bigint, DbSchedule>> {
 		// build menu
 		const label = SchedulesOption.ID;
+		const queues = inter.store.dbQueues();
+		if (!schedules.size) throw new ScheduleNotFoundError();
 		const options = schedules.map(schedule => ({
-			name: schedule.toString(),
+			name: ScheduleOption.label(inter, schedule, queues.get(schedule.queueId)?.name),
 			value: schedule.id.toString(),
-		}));
+		})).slice(0, MAX_SELECT_MENU_OPTIONS);
+		if (schedules.size > MAX_SELECT_MENU_OPTIONS) {
+			await inter.respond(`Showing the first ${MAX_SELECT_MENU_OPTIONS} schedules. For other schedules, search by ID or use ALL.`);
+		}
 
 		// send and receive
 		const selectMenuTransactor = new SelectMenuTransactor(inter);
@@ -55,7 +62,7 @@ export class SchedulesOption extends CustomOption {
 		const selectedSchedules = schedules.filter(schedule => scheduleIds.includes(schedule.id));
 
 		// write result
-		await selectMenuTransactor.updateWithResult(label, selectedSchedules);
+		await selectMenuTransactor.updateWithResult(label, `Selected ${selectedSchedules.map(schedule => ScheduleOption.label(inter, schedule, queues.get(schedule.queueId)?.name)).join(", ")}.`);
 
 		return selectedSchedules;
 	}

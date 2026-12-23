@@ -454,7 +454,6 @@ export namespace DisplayUtils {
 
 	function buildDescription(store: Store, queue: DbQueue): string {
 		const parts: string[] = [];
-		const schedules = store.dbSchedules().filter(schedule => queue.id === schedule.queueId);
 
 		// Add header if present
 		if (queue.header) parts.push(`${queue.header}\n`);
@@ -523,9 +522,10 @@ export namespace DisplayUtils {
 			parts.push("- A message is required to join the queue.");
 		}
 
-		// Schedules
-		if (schedules.size) {
-			parts.push(schedules.sort().map(schedule => `- ${scheduleMention(schedule)}`).join("\n"));
+		// Display-only preference: never alter the registered schedules.
+		if (queue.scheduleDisplayToggle) {
+			const schedules = store.dbSchedules().filter(schedule => queue.id === schedule.queueId);
+			if (schedules.size) parts.push(schedules.sort().map(schedule => `- ${scheduleMention(schedule)}`).join("\n"));
 		}
 		const activeCall = CallNextUtils.getActiveCall(
 			store.guild.id,

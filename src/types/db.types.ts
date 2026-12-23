@@ -77,4 +77,4 @@ export enum PullMessageDisplayType {
 	Public = "public",
 }
 
-export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime">;
+export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime" | "logChannelId" | "logScope" | "holdMinutes" | "holdsPerDay">;

@@ -6,6 +6,7 @@ import { Color } from "../types/db.types.ts";
 import type { Handler } from "../types/handler.types.ts";
 import type { AnyInteraction } from "../types/interaction.types.ts";
 import { CustomError } from "../utils/error.utils.ts";
+import { HoldUtils } from "../utils/hold.utils.ts";
 import { ERROR_HEADER_LINE } from "../utils/string.utils.ts";
 import { AutocompleteHandler } from "./autocomplete.handler.ts";
 import { ButtonHandler } from "./button.handler.ts";
@@ -22,6 +23,12 @@ export class InteractionHandler implements Handler {
 
 	async handle() {
 		try {
+			const inter = this.inter as any as Interaction;
+			if (inter.isUserSelectMenu() && inter.customId === HoldUtils.SELECT_ID) {
+				await HoldUtils.handleSelect(inter);
+				return;
+			}
+
 			if (this.inter.isChatInputCommand()) {
 				await new CommandHandler(this.inter).handle();
 			}

@@ -20,13 +20,14 @@ import type { MemberDeleteBy } from "../types/member.types.ts";
 import type { ArrayOrCollection } from "../types/misc.types.ts";
 import { NotificationAction } from "../types/notification.types.ts";
 import { BlacklistUtils } from "./blacklist.utils.ts";
+import { CallNextUtils } from "./call-next.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { CustomError, NotOnQueueWhitelistError, OnQueueBlacklistError, QueueFullError, QueueLockedError } from "./error.utils.ts";
 import { LoggingUtils } from "./message-utils/logging.utils.ts";
 import { map } from "./misc.utils.ts";
 import { NotificationUtils } from "./notification.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
-import { membersMention, queueMention, queuesMention, timeMention, usersMention } from "./string.utils.ts";
+import { escapeMarkdown, membersMention, queueMention, queuesMention, timeMention, usersMention } from "./string.utils.ts";
 import { WhitelistUtils } from "./whitelist.utils.ts";
 
 export namespace MemberUtils {
@@ -328,6 +329,16 @@ export namespace MemberUtils {
 			MemberUtils.getMemberDisplayLine(store, queue, userId)
 		));
 
+		for (const accepted of CallNextUtils.getAccepted(store.guild.id, userId)) {
+			// The channel is only for the person who was called
+			if (store.inter?.user.id !== userId) break;
+			const queue = Queries.selectQueue({ guildId: store.guild.id, id: accepted.queueId });
+			embeds.unshift(new EmbedBuilder()
+				.setTitle(queueMention(queue))
+				.setColor(queue.color)
+				.setDescription(`✅ You're on your way. Go to channel ${bold(escapeMarkdown(accepted.gameChannel))}.`));
+		}
+
 		if (!embeds.length) {
 			embeds.push(new EmbedBuilder().setDescription(`${userMention(userId)} is not in any queues.`));
 		}
@@ -418,6 +429,7 @@ export namespace MemberUtils {
 			message,
 			priorityOrder,
 			positionTime,
+			confirmedTime: BigInt(Date.now()),
 		});
 	}
 

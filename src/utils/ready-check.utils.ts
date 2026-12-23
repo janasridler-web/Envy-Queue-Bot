@@ -1,0 +1,218 @@
+import {
+	ActionRowBuilder,
+	bold,
+	ButtonBuilder,
+	type ButtonInteraction as DiscordButtonInteraction,
+	ButtonStyle,
+	channelMention,
+	type Guild,
+	type GuildTextBasedChannel,
+	type Snowflake,
+	userMention,
+} from "discord.js";
+import { and, eq, isNotNull, lte } from "drizzle-orm";
+import { groupBy, uniq } from "lodash-es";
+
+import { db } from "../db/db.ts";
+import { type DbQueue, type DbReadyCheck, MEMBER_TABLE, QUEUE_TABLE, READY_CHECK_TABLE } from "../db/schema.ts";
+import { Store } from "../db/store.ts";
+import { MemberRemovalReason } from "../types/db.types.ts";
+import { CallNextUtils } from "./call-next.utils.ts";
+import { ClientUtils } from "./client.utils.ts";
+import { HoldUtils } from "./hold.utils.ts";
+import { MemberUtils } from "./member.utils.ts";
+import { escapeMarkdown, queuesMention } from "./string.utils.ts";
+
+const MINUTE_MS = 60_000n;
+
+/**
+ * Asks people who haven't used the bot for a while whether they're still waiting, and removes them if they don't answer.
+ * Checks are sent by DM. If someone blocks DMs, theirs goes in the queue's channel instead.
+ */
+export namespace ReadyCheckUtils {
+	export const HERE_ID = "ready-here";
+	export const LEAVE_ID = "ready-leave";
+
+	/** Using the bot shows that someone is around, so it resets their timer. */
+	export function markActive(store: Store, userId: Snowflake) {
+		db.update(MEMBER_TABLE).set({ confirmedTime: BigInt(Date.now()) })
+			.where(and(eq(MEMBER_TABLE.guildId, store.guild.id), eq(MEMBER_TABLE.userId, userId))).run();
+		const check = claim(store.guild.id, userId);
+		if (check) deleteCheckMessage(store, check).catch(() => null);
+	}
+
+	function claim(guildId: Snowflake, userId: Snowflake) {
+		return db.delete(READY_CHECK_TABLE)
+			.where(and(eq(READY_CHECK_TABLE.guildId, guildId), eq(READY_CHECK_TABLE.userId, userId)))
+			.returning().get();
+	}
+
+	function getCheckedQueues(store: Store, userId: Snowflake): DbQueue[] {
+		const queues = store.dbQueues();
+		return store.dbMembers()
+			.filter(member => member.userId === userId)
+			.map(member => queues.get(member.queueId))
+			.filter(queue => queue?.readyCheckMinutes);
+	}
+
+	/** Called on a timer. */
+	export async function sendDueChecks() {
+		const now = BigInt(Date.now());
+		const rows = db.select({ member: MEMBER_TABLE, minutes: QUEUE_TABLE.readyCheckMinutes })
+			.from(MEMBER_TABLE)
+			.innerJoin(QUEUE_TABLE, eq(MEMBER_TABLE.queueId, QUEUE_TABLE.id))
+			.where(isNotNull(QUEUE_TABLE.readyCheckMinutes)).all()
+			.filter(({ member, minutes }) => (member.confirmedTime ?? member.joinTime) + minutes * MINUTE_MS <= now);
+
+		for (const [guildId, due] of Object.entries(groupBy(rows, row => row.member.guildId))) {
+			const guild = await ClientUtils.getGuild(guildId);
+			if (!guild) continue;
+			for (const userId of uniq(due.map(row => row.member.userId))) {
+				await sendCheck(guild, userId);
+			}
+		}
+	}
+
+	async function sendCheck(guild: Guild, userId: Snowflake) {
+		const store = new Store(guild);
+		if (CallNextUtils.isBeingCalled(guild.id, userId) || HoldUtils.getHold(guild.id, userId)) return;
+		const queues = getCheckedQueues(store, userId);
+		if (!queues.length) return;
+
+		const answerMinutes = queues.map(queue => queue.readyCheckAnswerMinutes).reduce((a, b) => (a > b ? a : b));
+		const check = db.insert(READY_CHECK_TABLE)
+			.values({ guildId: guild.id, userId, expiresAt: BigInt(Date.now()) + answerMinutes * MINUTE_MS })
+			.onConflictDoNothing().returning().get();
+		if (!check) return; // already waiting for an answer
+
+		const channelId = getDisplayChannelId(store, queues);
+		const where = channelId ? channelMention(channelId) : bold(escapeMarkdown(guild.name));
+		const text = `still waiting for ${queuesMention(queues)} in ${where}?\nAnswer <t:${check.expiresAt / 1000n}:R> or you'll be removed.`;
+		const components = [
+			new ActionRowBuilder<ButtonBuilder>().addComponents(
+				new ButtonBuilder().setCustomId(`${HERE_ID}:${guild.id}:${userId}`).setLabel("I'm here").setStyle(ButtonStyle.Success),
+				new ButtonBuilder().setCustomId(`${LEAVE_ID}:${guild.id}:${userId}`).setLabel("Leave all queues").setStyle(ButtonStyle.Danger)
+			),
+		];
+
+		try {
+			const jsMember = await store.jsMember(userId);
+			if (!jsMember) throw new Error(`Could not find member ${userId}`);
+			let message;
+			try {
+				message = await jsMember.send({ content: `Are you ${text}`, components });
+			}
+			catch {
+				// They block DMs
+				const channel = await store.jsChannel(channelId) as GuildTextBasedChannel;
+				message = await channel.send({
+					content: `${userMention(userId)} ${text}`,
+					components,
+					allowedMentions: { parse: [], users: [userId] },
+				});
+			}
+			const updated = db.update(READY_CHECK_TABLE)
+				.set({ messageChannelId: message.channelId, messageId: message.id })
+				.where(eq(READY_CHECK_TABLE.id, check.id)).returning().get();
+			if (!updated) await message.delete().catch(() => null);
+		}
+		catch (error) {
+			// Never remove someone who wasn't asked
+			db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.id, check.id)).run();
+			console.error("Failed to send ready check:", error);
+		}
+	}
+
+	/** Called on a timer. */
+	export async function expireChecks() {
+		const expired = db.select().from(READY_CHECK_TABLE).where(lte(READY_CHECK_TABLE.expiresAt, BigInt(Date.now()))).all();
+		for (const { guildId, userId, id } of expired) {
+			const guild = await ClientUtils.getGuild(guildId);
+			if (!guild) continue;
+			const check = db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.id, id)).returning().get();
+			if (!check) continue; // answered in the meantime
+
+			const store = new Store(guild);
+			const queues = getCheckedQueues(store, userId);
+			await deleteCheckMessage(store, check);
+			if (!queues.length) continue;
+
+			await MemberUtils.deleteMembers({
+				store,
+				queues,
+				reason: MemberRemovalReason.Kicked,
+				by: { userId },
+				force: true,
+			});
+			const text = `didn't answer the ready check, so you were removed from ${queuesMention(queues)}. You can join again any time.`;
+			const jsMember = await store.jsMember(userId);
+			await jsMember?.send(`You ${text}`).catch(async () => {
+				const channel = await store.jsChannel(getDisplayChannelId(store, queues)) as GuildTextBasedChannel;
+				await channel?.send({ content: `${userMention(userId)} you ${text}`, allowedMentions: { parse: [] } }).catch(() => null);
+			});
+		}
+	}
+
+	/** Buttons on a check, pressed either in a DM or in the server. */
+	export async function handleAnswer(inter: DiscordButtonInteraction) {
+		const [action, guildId, userId] = inter.customId.split(":");
+		if (inter.user.id !== userId) {
+			await inter.reply({ content: "This check isn't for you.", ephemeral: true });
+			return;
+		}
+		const guild = await ClientUtils.getGuild(guildId);
+		if (!guild) return;
+		const store = new Store(guild);
+		const isWaiting = store.dbMembers().some(member => member.userId === userId);
+		const content = !isWaiting ? "You're not in any queues any more."
+			: action === HERE_ID ? "Thanks, you've kept your spot."
+				: "You've left all your queues.";
+
+		if (inter.guild) {
+			await inter.reply({ content, ephemeral: true });
+			markActive(store, userId); // also deletes the message
+		}
+		else {
+			claim(guildId, userId);
+			await inter.update({ content, components: [] });
+			markActive(store, userId);
+		}
+
+		if (action === LEAVE_ID && isWaiting) {
+			const queueIds = store.dbMembers().filter(member => member.userId === userId).map(member => member.queueId);
+			await MemberUtils.deleteMembers({
+				store,
+				queues: store.dbQueues().filter(queue => queueIds.includes(queue.id)),
+				reason: MemberRemovalReason.Left,
+				by: { userId },
+			});
+		}
+	}
+
+	/** After a restart nobody could have answered, so give open checks their full time again. */
+	export function extendChecksAfterRestart() {
+		for (const check of db.select().from(READY_CHECK_TABLE).all()) {
+			const queues = getCheckedQueues(new Store({ id: check.guildId } as any), check.userId);
+			const minutes = queues.map(queue => queue.readyCheckAnswerMinutes).reduce((a, b) => (a > b ? a : b), 10n);
+			db.update(READY_CHECK_TABLE).set({ expiresAt: BigInt(Date.now()) + minutes * MINUTE_MS })
+				.where(eq(READY_CHECK_TABLE.id, check.id)).run();
+		}
+	}
+
+	function getDisplayChannelId(store: Store, queues: DbQueue[]) {
+		return store.dbDisplays().find(display => queues.some(queue => queue.id === display.queueId))?.displayChannelId;
+	}
+
+	async function deleteCheckMessage(store: Store, check: DbReadyCheck) {
+		if (!check.messageId) return;
+		if (store.guild.channels.cache.has(check.messageChannelId)) {
+			const channel = await store.jsChannel(check.messageChannelId) as GuildTextBasedChannel;
+			await channel?.messages.delete(check.messageId).catch(() => null);
+		}
+		else {
+			const jsMember = await store.jsMember(check.userId);
+			const dm = await jsMember?.createDM().catch(() => null);
+			await dm?.messages.delete(check.messageId).catch(() => null);
+		}
+	}
+}

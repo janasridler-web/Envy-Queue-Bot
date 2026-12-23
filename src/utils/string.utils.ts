@@ -57,7 +57,8 @@ export async function memberMention(store: Store, member: DbMember) {
 	let nameStr;
 	switch (memberDisplayType) {
 		case MemberDisplayType.Mention:
-			nameStr = userMention(member.userId);
+			// Discord sometimes shows a mention as a raw number, and the username still says who it is
+			nameStr = `${userMention(member.userId)} (${escapeMarkdown(jsMember.user.username)})`;
 			break;
 		case MemberDisplayType.Username:
 			nameStr = jsMember.user.username;

@@ -34,6 +34,10 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	prioritizedAdded: integer("prioritized_added").$type<bigint>().notNull().default(0n),
 	adminsAdded: integer("admins_added").$type<bigint>().notNull().default(0n),
 	archivedMembersAdded: integer("archived_members_added").$type<bigint>().notNull().default(0n),
+
+	// "Holding for someone". 0 holds per day turns it off.
+	holdMinutes: integer("hold_minutes").$type<bigint>().notNull().default(30n),
+	holdsPerDay: integer("holds_per_day").$type<bigint>().notNull().default(0n),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -69,6 +73,13 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	timestampType: text("time_display_type").$type<TimestampType>().default(TimestampType.Off),
 	voiceDestinationChannelId: text("voice_destination_channel_id").$type<Snowflake>(),
 	voiceOnlyToggle: integer("voice_only_toggle", { mode: "boolean" }).notNull().default(false),
+
+	// configured with /waitlist
+	callTimeoutMinutes: integer("call_timeout_minutes").$type<bigint>().notNull().default(5n),
+	readyCheckMinutes: integer("ready_check_minutes").$type<bigint>(), // null = no ready checks
+	readyCheckAnswerMinutes: integer("ready_check_answer_minutes").$type<bigint>().notNull().default(10n),
+	longQueueSize: integer("long_queue_size").$type<bigint>(),
+	longQueueNote: text("long_queue_note"),
 }),
 (table) => ({
 	unq: unique().on(table.name, table.guildId),
@@ -124,6 +135,8 @@ export const MEMBER_TABLE = sqliteTable("member", ({
 	positionTime: integer("position_time").$type<bigint>().notNull().$defaultFn(() => BigInt(Date.now())),
 	joinTime: integer("join_time").$type<bigint>().notNull().$defaultFn(() => BigInt(Date.now())),
 	priorityOrder: integer("priority_order").$type<bigint>(),
+	// last time they used the bot; null means they haven't since joining
+	confirmedTime: integer("confirmed_time").$type<bigint>(),
 }),
 (table) => ({
 	unq: unique().on(table.queueId, table.userId),
@@ -245,6 +258,85 @@ export const ARCHIVED_MEMBER_TABLE = sqliteTable("archived_member", ({
 
 export type NewArchivedMember = typeof ARCHIVED_MEMBER_TABLE.$inferInsert;
 export type DbArchivedMember = typeof ARCHIVED_MEMBER_TABLE.$inferSelect;
+
+
+// A player who has been called and hasn't answered yet. One per queue.
+export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	// No foreign keys here: the call is ended in code so that its message is cleaned up too
+	queueId: integer("queue_id").$type<bigint>().notNull(),
+	memberId: integer("member_id").$type<bigint>().notNull(),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	queueName: text("queue_name").notNull(),
+	calledBy: text("called_by").$type<Snowflake>().notNull(),
+	gameChannel: text("game_channel").notNull(),
+	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
+	messageId: text("message_id").$type<Snowflake>(),
+	expiresAt: integer("expires_at").$type<bigint>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.queueId),
+}));
+
+export type DbActiveCall = typeof ACTIVE_CALL_TABLE.$inferSelect;
+
+
+// A player who said they're on the way. Kept for a while for "Put back" and /positions.
+export const ACCEPTED_CALL_TABLE = sqliteTable("accepted_call", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	queueId: integer("queue_id").$type<bigint>().notNull().references(() => QUEUE_TABLE.id, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	calledBy: text("called_by").$type<Snowflake>().notNull(),
+	gameChannel: text("game_channel").notNull(),
+	// their old spot
+	message: text("message"),
+	positionTime: integer("position_time").$type<bigint>().notNull(),
+	joinTime: integer("join_time").$type<bigint>().notNull(),
+	priorityOrder: integer("priority_order").$type<bigint>(),
+	expiresAt: integer("expires_at").$type<bigint>().notNull(),
+}));
+
+export type DbAcceptedCall = typeof ACCEPTED_CALL_TABLE.$inferSelect;
+
+
+// A ready check waiting for an answer. One per person, covering all of their queues.
+export const READY_CHECK_TABLE = sqliteTable("ready_check", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	// only set when the check had to go in a server channel instead of a DM
+	messageChannelId: text("message_channel_id").$type<Snowflake>(),
+	messageId: text("message_id").$type<Snowflake>(),
+	expiresAt: integer("expires_at").$type<bigint>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.userId),
+}));
+
+export type DbReadyCheck = typeof READY_CHECK_TABLE.$inferSelect;
+
+
+// Someone covering for another player. Old rows are kept for 30 days so admins can spot abuse.
+export const HOLD_TABLE = sqliteTable("hold", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	coveredUserId: text("covered_user_id").$type<Snowflake>().notNull(),
+	startedAt: integer("started_at").$type<bigint>().notNull(),
+	endsAt: integer("ends_at").$type<bigint>().notNull(),
+	active: integer("active", { mode: "boolean" }).notNull().default(true),
+}),
+(table) => ({
+	guildIdIndex: index("hold_guild_id_index").on(table.guildId),
+}));
+
+export type DbHold = typeof HOLD_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

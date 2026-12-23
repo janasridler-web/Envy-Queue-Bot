@@ -18,6 +18,7 @@ import { Store } from "../db/store.ts";
 import { MemberRemovalReason } from "../types/db.types.ts";
 import { DisplayUtils } from "../utils/display.utils.ts";
 import { MemberUtils } from "../utils/member.utils.ts";
+import { ReadyCheckUtils } from "../utils/ready-check.utils.ts";
 import { QueueUtils } from "../utils/queue.utils.ts";
 import { InteractionHandler } from "./interaction.handler.ts";
 import { MessageHandler } from "./message.handler.ts";
@@ -35,6 +36,10 @@ export namespace ClientHandler {
 	export async function handleInteraction(inter: Interaction) {
 		if (inter.guild) {
 			await new InteractionHandler(inter).handle();
+		}
+		else if (inter.isButton() && inter.customId.startsWith("ready-")) {
+			// Ready checks are answered in DMs
+			await ReadyCheckUtils.handleAnswer(inter).catch(console.error);
 		}
 		else if ("reply" in inter) {
 			await inter.reply("This command can only be used in servers").catch(() => null);

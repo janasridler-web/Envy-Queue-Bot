@@ -12,7 +12,7 @@ import {
 	roleMention,
 	type Snowflake,
 } from "discord.js";
-import { compact, isNil, uniq } from "lodash-es";
+import { chunk, compact, isNil, uniq } from "lodash-es";
 
 import { BUTTONS } from "../buttons/buttons.loader.ts";
 import { JoinButton } from "../buttons/buttons/join.button.ts";
@@ -30,6 +30,8 @@ import { InteractionUtils } from "./interaction.utils.ts";
 import { map } from "./misc.utils.ts";
 import { commandMention, memberMention, membersMention, mentionablesMention, queueMention, scheduleMention, timeMention } from "./string.utils.ts";
 import { CallNextButton } from "../buttons/buttons/call-next.button.ts";
+import { HoldButton } from "../buttons/buttons/hold.button.ts";
+import { HoldUtils } from "./hold.utils.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { CancelCallButton } from "../buttons/buttons/cancel-call.button.ts";
 
@@ -372,6 +374,15 @@ export namespace DisplayUtils {
 			}
 		}
 
+		members.forEach((member, index) => {
+			const hold = HoldUtils.getHold(store.guild.id, member.userId);
+			if (hold) {
+				memberDisplayLines[index] =
+					memberDisplayLines[index].trimEnd() +
+					` — 🛡️ holding for <@${hold.coveredUserId}>, ends <t:${hold.endsAt / 1000n}:R>\n`;
+			}
+		});
+
 		const title = queueMention(queue);
 		const description = buildDescription(store, queue);
 		const sizeStr = `size: ${memberDisplayLines.length}${queue.size ? ` / ${queue.size}` : ""}`;
@@ -448,6 +459,12 @@ export namespace DisplayUtils {
 		// Add header if present
 		if (queue.header) parts.push(`${queue.header}\n`);
 
+		// Extra note while the queue is long
+		const queueLength = store.dbMembers().filter(member => member.queueId === queue.id).size;
+		if (queue.longQueueSize && queueLength > queue.longQueueSize) {
+			parts.push(`⚠️ ${bold("Long queue:")} ${queue.longQueueNote}\n`);
+		}
+
 		// Queue status section
 		if (queue.lockToggle) {
 			parts.push("- Queue is locked.");
@@ -520,7 +537,7 @@ export namespace DisplayUtils {
 				"\n**⏳ Awaiting Response**",
 				`Player: <@${activeCall.userId}>`,
 				`Called by: <@${activeCall.calledBy}>`,
-			`Deadline: <t:${Math.floor(activeCall.expiresAt / 1000)}:R>`
+				`Deadline: <t:${activeCall.expiresAt / 1000n}:R>`
 			);
 		}
 		return parts.join("\n");
@@ -546,10 +563,14 @@ export namespace DisplayUtils {
 	// Admin buttons
 	if ([Scope.Admin, Scope.All].includes(queue.buttonsToggle)) {
 		buttons.push(BUTTONS.get(PullButton.ID));
+	}
 
-		if (activeCall) {
-			buttons.push(BUTTONS.get(CancelCallButton.ID));
-		}
+	if (activeCall) {
+		buttons.push(BUTTONS.get(CancelCallButton.ID));
+	}
+
+	if (buttons.some(button => button.customId === JoinButton.ID) && store.dbGuild().holdsPerDay) {
+		buttons.push(BUTTONS.get(HoldButton.ID));
 	}
 
 	return buttons.map(button => {
@@ -577,7 +598,8 @@ export namespace DisplayUtils {
 		return {
 			embeds,
 			components: buttons?.length
-				? [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons).toJSON()]
+				// Discord allows 5 buttons per row
+				? chunk(buttons, 5).map(row => new ActionRowBuilder<ButtonBuilder>().addComponents(row).toJSON())
 				: [],
 		};
 	}

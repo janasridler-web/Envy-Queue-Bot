@@ -21,6 +21,7 @@ import { ShowCommand } from "./commands/show.command.ts";
 import { ShuffleCommand } from "./commands/shuffle.command.ts";
 import { ToMeCommand } from "./commands/to-me.command.ts";
 import { VoiceCommand } from "./commands/voice.command.ts";
+import { WaitlistCommand } from "./commands/waitlist.command.ts";
 import { WhitelistCommand } from "./commands/whitelist.command.ts";
 
 export const COMMANDS = new Collection<string, Command>([
@@ -45,5 +46,6 @@ export const COMMANDS = new Collection<string, Command>([
 	[ToMeCommand.ID, new ToMeCommand()],
 	[VoiceCommand.ID, new VoiceCommand()],
 	[VoiceCommand.ID, new VoiceCommand()],
+	[WaitlistCommand.ID, new WaitlistCommand()],
 	[WhitelistCommand.ID, new WhitelistCommand()],
 ]);

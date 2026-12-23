@@ -485,10 +485,7 @@ export class Store {
         .where(cond).returning().get();
 
     if (deletedQueue) {
-        CallNextUtils.cancelCall(
-            this.guild.id,
-            deletedQueue.id
-        );
+        CallNextUtils.cancelCall(this, deletedQueue.id);
     }
 
     return deletedQueue;
@@ -500,10 +497,7 @@ export class Store {
         .where(cond).returning().all();
 
     deletedQueues.forEach(queue => {
-        CallNextUtils.cancelCall(
-            this.guild.id,
-            queue.id
-        );
+        CallNextUtils.cancelCall(this, queue.id);
     });
 
     return deletedQueues;
@@ -559,11 +553,7 @@ export class Store {
 
 		if (deletedMember) {
 			this.insertArchivedMember({ ...deletedMember, reason });
-			CallNextUtils.cancelCall(
-        	this.guild.id,
-        	deletedMember.queueId,
-        	deletedMember.id
-    		);
+			CallNextUtils.cancelCall(this, deletedMember.queueId, deletedMember.id);
 		}
 
 		return deletedMember;
@@ -587,11 +577,7 @@ export class Store {
 			deletedMembers.forEach(deletedMember => {
     			this.insertArchivedMember({ ...deletedMember, reason });
 
-    			CallNextUtils.cancelCall(
-        			this.guild.id,
-        			deletedMember.queueId,
-        			deletedMember.id
-    			);
+    			CallNextUtils.cancelCall(this, deletedMember.queueId, deletedMember.id);
 			});
 		});
 		return deletedMembers;

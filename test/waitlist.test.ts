@@ -1,0 +1,270 @@
+// Runs the real handlers against a stand-in for Discord, with a temporary database and a clock we control.
+// It starts from a database made by the previous version, so the migration is tested too.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { mock, test } from "node:test";
+
+const repo = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "queue-bot-test-"));
+fs.mkdirSync(path.join(dir, "data"));
+process.chdir(dir); // the bot opens data/main.sqlite relative to here, so real data is never touched
+process.env.DEFAULT_COLOR = "Indigo";
+
+const { default: Database } = await import("better-sqlite3");
+const old = new Database("data/main.sqlite");
+const migration = (name: string) => fs.readFileSync(path.join(repo, "data/migrations", name), "utf8").split("--> statement-breakpoint");
+const files = fs.readdirSync(path.join(repo, "data/migrations")).filter(name => name.endsWith(".sql")).sort();
+migration(files[0]).forEach(sql => old.exec(sql));
+const G = "900";
+old.exec(`INSERT INTO guild(guild_id, joinTime, last_updated_time) VALUES('${G}', 1, 1);
+	INSERT INTO queue(guild_id, name) VALUES('${G}', 'Duskmanders'), ('${G}', 'Echopus');
+	INSERT INTO member(guild_id, queue_id, user_id, position_time, join_time) VALUES('${G}', 1, '777', 5, 5);`);
+files.slice(1).forEach(name => migration(name).forEach(sql => old.exec(sql)));
+assert.equal((old.prepare("SELECT COUNT(*) AS n FROM member").get() as any).n, 1, "existing members survive the migration");
+old.exec("DELETE FROM member");
+old.close();
+
+mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+const { CLIENT } = await import("../src/client/client.ts");
+const { ClientHandler } = await import("../src/handlers/client.handler.ts");
+const { COMMANDS } = await import("../src/commands/commands.loader.ts");
+const { Store } = await import("../src/db/store.ts");
+const { db } = await import("../src/db/db.ts");
+const schema = await import("../src/db/schema.ts");
+const { DisplayUtils } = await import("../src/utils/display.utils.ts");
+const { WaitlistUtils } = await import("../src/utils/waitlist.utils.ts");
+const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
+
+const json = (value: any) => JSON.parse(JSON.stringify(value));
+const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
+let nextId = 5000;
+const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]) };
+const privates: any[] = [];
+
+function makeChannel(id: string) {
+	const msgs = new Map<string, any>();
+	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
+	const channel: any = {
+		id, msgs, guild: null, permissionsFor: () => ({ has: () => true }),
+		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
+		messages: {
+			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
+			edit: async (mid: string, p: any) => { Object.assign(msgs.get(mid), json(p)); },
+			delete: async (mid: string) => { if (!msgs.delete(mid)) throw new Error("404"); },
+		},
+	};
+	return channel;
+}
+const main = makeChannel("51");
+const dms = new Map<string, any>();
+const dm = (u: string) => { if (!dms.has(u)) dms.set(u, makeChannel(`dm${u}`)); return dms.get(u); };
+const members = new Map<string, any>();
+const member = (u: string) => {
+	if (!members.has(u)) {
+		const user = { id: u, username: `user_${u}`, bot: false };
+		members.set(u, {
+			id: u, user, displayName: `Name${u}`, voice: {}, roles: { cache: new Map() },
+			permissions: { has: () => state.admins.has(u) },
+			createDM: async () => dm(u),
+			send: async (p: any) => { if (state.dmsBlocked) throw new Error("Cannot send messages to this user"); return dm(u).send(p); },
+		});
+	}
+	return members.get(u);
+};
+const guild: any = {
+	id: G, name: "Envy",
+	channels: { cache: new Map([["51", main]]), fetch: async (id: string) => (id === "51" ? main : null) },
+	members: { fetch: async (u: string) => member(u), fetchMe: async () => member("0") },
+	roles: { fetch: async () => null },
+};
+main.guild = guild;
+(CLIENT.guilds as any).fetch = async () => guild;
+
+function interaction(u: string, kind: string, extra: any) {
+	const i: any = {
+		type: 3, user: member(u).user, member: member(u), guild, guildId: G, channel: main, channelId: "51", out: [], replied: false, deferred: false, ...extra,
+	};
+	for (const k of ["isChatInputCommand", "isAutocomplete", "isButton", "isModalSubmit", "isUserSelectMenu"]) i[k] = () => k === kind;
+	const push = (p: any) => { const m = typeof p === "string" ? { content: p } : json(p); i.out.push(m); return { ...m, id: String(++nextId), channel: main, fetch: async () => ({ ...m, channel: main }) }; };
+	i.reply = async (p: any) => { i.replied = true; return push(p); };
+	i.editReply = async (p: any) => { i.replied = true; return push(p); };
+	i.followUp = async (p: any) => {
+		if (state.privateFails) throw new Error("Invalid Webhook Token");
+		const m: any = push(p);
+		privates.push({ to: u, id: `p${++nextId}`, private: true, ...json(p) });
+		return m;
+	};
+	i.update = async (p: any) => { i.updated = true; return push(p); };
+	i.deferReply = async () => { i.deferred = true; };
+	i.deleteReply = async () => { i.deletedReply = true; };
+	i.showModal = async (m: any) => { i.modal = json(m); };
+	i.text = () => i.out.at(-1)?.content ?? JSON.stringify(i.out.at(-1));
+	return i;
+}
+const handle = async (i: any) => { await ClientHandler.handleInteraction(i); await settle(); return i; };
+const display = (queueId: number) => [...new Store(guild).dbDisplays().values()].find(d => d.queueId === BigInt(queueId));
+const board = (queueId: number) => main.msgs.get(display(queueId).lastMessageId);
+const boardText = (queueId: number) => JSON.stringify(board(queueId).embeds);
+const boardButtons = (queueId: number) => board(queueId).components.map((r: any) => r.components.map((b: any) => b.label));
+const press = (u: string, id: string, found?: any) => handle(interaction(u, "isButton", {
+	customId: id, message: { id: found?.id, flags: { has: () => Boolean(found?.private) }, delete: async () => { main.msgs.delete(found?.id); } },
+}));
+const onBoard = (u: string, id: string, queueId = 1) => press(u, id, { id: display(queueId).lastMessageId });
+const call = (u: string, queueId = 1, channel = "ch-20") => handle(interaction(u, "isModalSubmit", { customId: `call-next:${queueId}`, fields: { getTextInputValue: () => channel } }));
+const slash = (u: string, commandName: string, sub: string, opts: any = {}) => {
+	const g = (k: string) => opts[k] ?? null;
+	return handle(interaction(u, "isChatInputCommand", { commandName, options: { _subcommand: sub, getString: g, getInteger: g, getUser: g, getBoolean: g } }));
+};
+const find = (where: any, id: string) => {
+	for (const m of [...(where?.msgs?.values() ?? where)].reverse()) {
+		for (const r of m.components ?? []) for (const b of r.components) if (b.custom_id?.startsWith(id)) return { ...m, customId: b.custom_id };
+	}
+};
+const waiting = (queueId: number) => [...new Store(guild).dbMembers().filter(m => m.queueId === BigInt(queueId)).values()].map(m => m.userId);
+const join = async (u: string, queueId = 1) => { mock.timers.tick(1000); await onBoard(u, "join", queueId); };
+const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await WaitlistUtils.tick(); await settle(); };
+const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
+
+test.beforeEach(async () => {
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE]) db.delete(table).run();
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, longQueueSize: null, longQueueNote: null }).run();
+	db.update(schema.GUILD_TABLE).set({ holdsPerDay: 0n }).run();
+	main.msgs.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
+	await redraw();
+	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
+	await redraw();
+});
+
+test("commands are valid for Discord", () => {
+	for (const command of COMMANDS.values()) command.data.toJSON();
+	assert.equal(COMMANDS.get("waitlist").adminOnly, true);
+});
+
+test("nothing new shows until an admin turns it on", async () => {
+	await join("10"); await redraw();
+	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull"]]);
+	assert.match(boardText(1), /<@10> \(user\\\\_10\)/);
+	await minutes(600);
+	assert.deepEqual(waiting(1), ["10"]);
+	assert.equal(dms.size, 0);
+});
+
+test("Call Next asks for the channel, and only the called player sees it, after accepting", async () => {
+	await join("10"); await join("10", 2); await join("11");
+	assert.ok((await onBoard("20", "call-next")).modal);
+	await call("20"); await redraw();
+	const ping = find(main, "call-accept");
+	assert.ok(!JSON.stringify([...main.msgs.values()]).includes("ch-20") && !JSON.stringify([...main.msgs.values()]).includes("ch\\\\-20"));
+	assert.match(boardText(1), /Awaiting Response/);
+	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull", "Cancel Call"]]);
+	assert.match((await onBoard("21", "call-next")).text(), /already been called/);
+	assert.match((await press("11", ping.customId, ping)).text(), /isn't for you/);
+
+	const yes = await press("10", ping.customId, ping);
+	assert.match(yes.text(), /ch\\-20/); assert.equal(yes.out[0].ephemeral, true);
+	assert.deepEqual(waiting(1), ["11"]); assert.deepEqual(waiting(2), ["10"]);
+	assert.equal(find(main, "call-accept"), undefined);
+	assert.equal(privates.at(-1).to, "20"); assert.match(privates.at(-1).content, /on the way.*ch\\-20/);
+	assert.match(JSON.stringify((await slash("10", "positions", null)).out), /ch\\\\-20/);
+	assert.doesNotMatch(JSON.stringify((await slash("11", "positions", null, { user: member("10").user })).out), /ch\\\\-20/);
+});
+
+test("Put back restores the old spot, for the leader only", async () => {
+	await join("10"); await join("11"); await call("20");
+	const ping = find(main, "call-accept"); await press("10", ping.customId, ping);
+	const back = find(privates, "call-put-back");
+	assert.match((await press("11", back.customId, back)).text(), /Only the person who made the call/);
+	await press("20", back.customId, back);
+	assert.deepEqual(waiting(1), ["10", "11"]);
+	assert.match((await press("20", back.customId, back)).text(), /already been used/);
+});
+
+test("declining, not answering, leaving and cancelling", async () => {
+	for (const u of ["10", "11", "12", "13"]) await join(u);
+	await call("20"); let ping = find(main, "call-decline"); await press("10", ping.customId, ping);
+	assert.deepEqual(waiting(1), ["11", "12", "13"]); assert.match(privates.at(-1).content, /can't make it/);
+
+	await call("20"); await minutes(4); assert.equal(waiting(1).length, 3);
+	await minutes(1); assert.deepEqual(waiting(1), ["12", "13"]);
+	assert.match(privates.at(-1).content, /didn't answer/); assert.match([...dm("11").msgs.values()].at(-1).content, /didn't answer a call/);
+	assert.equal(find(main, "call-accept"), undefined);
+
+	await call("20"); await onBoard("12", "leave"); assert.match(privates.at(-1).content, /no longer in the/);
+	assert.equal(CallNextUtils.getActiveCall(G, 1n), undefined);
+
+	await call("20"); await redraw();
+	assert.match((await onBoard("14", "cancel-call")).text(), /Only the person who made the call/);
+	await onBoard("20", "cancel-call"); assert.deepEqual(waiting(1), ["13"]);
+	assert.ok([...main.msgs.values()].some(m => /Call Cancelled/.test(m.content) && !m.components.length));
+});
+
+test("calls survive a restart, and results fall back to the channel", async () => {
+	await join("10"); await call("20");
+	mock.timers.tick(60 * 60_000); // offline for an hour
+	CallNextUtils.extendCallsAfterRestart(); await WaitlistUtils.tick();
+	assert.deepEqual(waiting(1), ["10"]);
+	state.privateFails = true;
+	const ping = find(main, "call-accept"); await press("10", ping.customId, ping);
+	const back = find(main, "call-put-back"); assert.match(back.content, /<@20>/); assert.ok(!back.content.includes("20."));
+	await press("20", back.customId, back); assert.deepEqual(waiting(1), ["10"]); assert.equal(find(main, "call-put-back"), undefined);
+});
+
+test("leaders don't call themselves, but an admin can when testing alone", async () => {
+	await join("10"); assert.match((await onBoard("10", "call-next")).text(), /can't call yourself/);
+	await join("1", 2); assert.ok((await onBoard("1", "call-next", 2)).modal);
+});
+
+test("ready checks by DM: one for all queues, answered, ignored and blocked", async () => {
+	assert.match((await slash("1", "waitlist", "set", { queues: "all", ready_check_every: 60 })).text(), /Updated/);
+	for (const u of ["10", "11", "12"]) await join(u);
+	await join("10", 2);
+	await minutes(58); assert.equal(dms.size, 0);
+	await minutes(3);
+	const check = find(dm("10"), "ready-here"); assert.match(check.content, /Duskmanders.*Echopus.*<#51>/);
+	assert.equal([...dm("10").msgs.values()].length, 1);
+	const inDm = (u: string, id: string) => handle(interaction(u, "isButton", { customId: id, guild: null, guildId: null, member: null, message: {} }));
+	assert.match((await inDm("10", check.customId)).text(), /kept your spot/);
+	assert.match((await inDm("11", find(dm("11"), "ready-leave").customId)).text(), /left all your queues/);
+	await minutes(10);
+	assert.deepEqual(waiting(1), ["10"]); assert.deepEqual(waiting(2), ["10"]);
+	assert.match([...dm("12").msgs.values()].at(-1).content, /didn't answer the ready check/);
+
+	state.dmsBlocked = true; await minutes(60);
+	const pub = find(main, "ready-here"); assert.match(pub.content, /<@10> still waiting/);
+	assert.match((await press("11", pub.customId, pub)).text(), /isn't for you/);
+	await press("10", pub.customId, pub); assert.equal(find(main, "ready-here"), undefined);
+	await minutes(10); assert.deepEqual(waiting(1), ["10"]);
+});
+
+test("holds: skipped but keep their place, limited, and followed by a ready check", async () => {
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 600n }).run();
+	assert.match((await slash("1", "waitlist", "holds", { per_day: 2 })).text(), /2 in 24 hours/);
+	await join("10"); await join("11"); await redraw();
+	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull", "Holding for someone"]]);
+	const cover = (u: string, who: string) => handle(interaction(u, "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member(who).user } }));
+	assert.match((await onBoard("30", "hold")).text(), /aren't in a queue/);
+	assert.match((await cover("10", "10")).text(), /for yourself/);
+	await cover("10", "40"); await redraw();
+	assert.match(boardText(1), /holding for <@40>/);
+	assert.match((await cover("11", "40")).text(), /already holding for that person/);
+	await call("20"); assert.equal(CallNextUtils.getActiveCall(G, 1n).userId, "11");
+	assert.match((await cover("11", "41")).text(), /been called/);
+	await redraw(); assert.equal(boardButtons(1).length, 2); // six buttons need a second row
+	const ping = find(main, "call-accept"); await press("11", ping.customId, ping);
+	assert.match((await onBoard("20", "call-next")).text(), /holding for someone/);
+	await minutes(30); assert.ok(find(dm("10"), "ready-here"));
+	await cover("10", "40"); await press("10", "hold-end"); assert.match((await onBoard("10", "hold")).text(), /used all 2/);
+	assert.match((await slash("1", "waitlist", "hold-history")).text(), /<@10>: 2/);
+});
+
+test("long queue note shows only while the queue is long", async () => {
+	assert.match((await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 1 })).text(), /needs both/);
+	await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 1, long_queue_note: "One hour runs please" });
+	await join("10"); await redraw(); assert.doesNotMatch(boardText(1), /One hour/);
+	await join("11"); await redraw(); assert.match(boardText(1), /Long queue:.*One hour runs please/);
+	await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 0 }); await redraw(); assert.doesNotMatch(boardText(1), /One hour/);
+	assert.match((await slash("1", "waitlist", "get")).text(), /Duskmanders/);
+	assert.match(JSON.stringify((await slash("11", "waitlist", "get")).out), /admin access/);
+});

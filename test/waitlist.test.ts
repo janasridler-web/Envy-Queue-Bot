@@ -395,28 +395,32 @@ test("I need hold: a queued helper is put on hold, others just help", async () =
 	await slash("1", "waitlist", "holds", { max_holds: 1 }); await redraw();
 	assert.ok(board(1).components[1].components.every((b: any) => b.style === 1), "both are blue");
 
-	await onBoard("30", "hold-request"); let ask = find(main, "hold-answer");
+	const needHold = (u: string, channel = "ch-7") => handle(interaction(u, "isModalSubmit", { customId: "hold-request:1", fields: { getTextInputValue: () => channel } }));
+	assert.match(JSON.stringify((await onBoard("30", "hold-request")).modal), /Which channel are you in/);
+	assert.match((await needHold("30", "  ")).text(), /Add the channel/); assert.equal(find(main, "hold-answer"), undefined);
+	await needHold("30"); let ask = find(main, "hold-answer");
 	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [] });
 	assert.match((await onBoard("30", "hold-request")).text(), /already asked/);
 	assert.match((await press("30", ask.customId, ask)).text(), /can't hold for yourself/);
+	assert.doesNotMatch(JSON.stringify([...main.msgs.values()]), /ch.{0,4}7"|ch-7/, "the channel isn't public"); assert.match((await needHold("30")).text(), /already asked/);
 	const helped = await press("10", ask.customId, ask);
-	assert.match(helped.text(), /keep your place in every queue.*won't be called/); assert.equal(helped.out[0].ephemeral, true); assert.ok(find(helped.out, "hold-end"));
+	assert.match(helped.text(), /Go to channel \*\*ch\\-7\*\*.*keep your place in every queue.*won't be called/); assert.match((await onBoard("10", "hold")).text(), /Channel: \*\*ch\\-7/); assert.equal(helped.out[0].ephemeral, true); assert.ok(find(helped.out, "hold-end"));
 	assert.equal(find(main, "hold-answer"), undefined); assert.equal(privates.at(-1).to, "30"); assert.match(privates.at(-1).content, /<@10> \(user\\_10\) is coming/);
 	await redraw(); assert.match(boardText(1), /<@10>.*holding for <@30>/); await call("20"); assert.equal(CallNextUtils.getActiveCall(G, 1n).userId, "11");
 	assert.match((await press("12", ask.customId, ask)).text(), /already been answered/);
 	assert.match((await onBoard("30", "hold-request")).text(), /already holding for you/);
 
-	await onBoard("31", "hold-request"); ask = find(main, "hold-answer");
+	await needHold("31"); ask = find(main, "hold-answer");
 	assert.match((await press("11", ask.customId, ask)).text(), /been called/); assert.match((await press("10", ask.customId, ask)).text(), /already holding for someone/);
-	assert.match((await press("40", ask.customId, ask)).text(), /not in a queue/); assert.equal(db.select().from(schema.HOLD_TABLE).all().length, 1);
+	assert.match((await press("40", ask.customId, ask)).text(), /Go to channel \*\*ch\\-7.*not in a queue/); assert.equal(db.select().from(schema.HOLD_TABLE).all().length, 1);
 
-	await press("10", "hold-end"); await onBoard("32", "hold-request"); ask = find(main, "hold-answer");
+	await press("10", "hold-end"); await needHold("32"); ask = find(main, "hold-answer");
 	assert.match((await press("10", ask.customId, ask)).text(), /used all 1.*could be called/); assert.equal(db.select().from(schema.HOLD_TABLE).all().length, 1);
 
-	await onBoard("33", "hold-request"); ask = find(main, "hold-request-cancel");
+	await needHold("33"); ask = find(main, "hold-request-cancel");
 	assert.match((await press("34", ask.customId, ask)).text(), /Only the person who asked/); await press("33", ask.customId, ask); assert.equal(find(main, "hold-answer"), undefined);
-	await onBoard("33", "hold-request"); await minutes(10); assert.equal(find(main, "hold-answer"), undefined); assert.match(privates.at(-1).content, /Nobody answered/);
-	await onBoard("33", "hold-request"); await join("12"); await handle(interaction("12", "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member("33").user } }));
+	await needHold("33"); await minutes(10); assert.equal(find(main, "hold-answer"), undefined); assert.match(privates.at(-1).content, /Nobody answered/);
+	await needHold("33"); await join("12"); await handle(interaction("12", "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member("33").user } }));
 	assert.equal(find(main, "hold-answer"), undefined, "closed when someone holds directly");
 });
 

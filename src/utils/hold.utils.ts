@@ -15,7 +15,7 @@ import { uniq } from "lodash-es";
 import { db } from "../db/db.ts";
 import { type DbHoldRequest, type DbQueue, HOLD_REQUEST_TABLE, HOLD_TABLE, MEMBER_TABLE } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import type { ButtonInteraction } from "../types/interaction.types.ts";
+import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
@@ -41,7 +41,7 @@ export namespace HoldUtils {
 	const REQUEST_MINUTES = 10n;
 
 	// Lets the answer to a request be shown only to the person who asked. Lost on restart, then the channel is used.
-	const requesterInteractions = new Map<bigint, ButtonInteraction>();
+	const requesterInteractions = new Map<bigint, ModalInteraction>();
 
 	export function getHold(guildId: Snowflake, userId: Snowflake) {
 		return db.select().from(HOLD_TABLE).where(and(
@@ -81,7 +81,7 @@ export namespace HoldUtils {
 		const store = inter.store;
 		const hold = getHold(store.guild.id, inter.user.id);
 		if (hold) {
-			await inter.respond(describe(hold.coveredUserId, hold.endsAt) as any);
+			await inter.respond(describe(hold.coveredUserId, hold.endsAt, hold.gameChannel) as any);
 			return;
 		}
 		const problem = findProblem(store, inter.user.id);
@@ -130,12 +130,13 @@ export namespace HoldUtils {
 		}
 	}
 
-	function startHold(store: Store, userId: Snowflake, coveredUserId: Snowflake) {
+	function startHold(store: Store, userId: Snowflake, coveredUserId: Snowflake, gameChannel?: string) {
 		const now = BigInt(Date.now());
 		const hold = db.insert(HOLD_TABLE).values({
 			guildId: store.guild.id,
 			userId,
 			coveredUserId,
+			gameChannel,
 			startedAt: now,
 			endsAt: now + store.dbGuild().holdMinutes * MINUTE_MS,
 		}).returning().get();
@@ -148,14 +149,19 @@ export namespace HoldUtils {
 	//                       Asking someone to hold
 	// ====================================================================
 
-	export async function handleRequestButton(inter: ButtonInteraction, queue: DbQueue) {
+	export function findRequestProblem(store: Store, userId: Snowflake): string | undefined {
+		if (!store.dbGuild().maxHolds) return "Holds are turned off.";
+		if (isCovered(store.guild.id, userId)) return "Someone is already holding for you.";
+		const open = db.select().from(HOLD_REQUEST_TABLE)
+			.where(and(eq(HOLD_REQUEST_TABLE.guildId, store.guild.id), eq(HOLD_REQUEST_TABLE.userId, userId))).get();
+		if (open) return "You've already asked. Wait for someone to answer, or cancel that request first.";
+	}
+
+	export async function request(inter: ModalInteraction, queue: DbQueue, gameChannel: string) {
 		const store = inter.store;
-		if (!store.dbGuild().maxHolds) {
-			await inter.respond("Holds are turned off.");
-			return;
-		}
-		if (isCovered(store.guild.id, inter.user.id)) {
-			await inter.respond("Someone is already holding for you.");
+		const problem = findRequestProblem(store, inter.user.id);
+		if (problem) {
+			await inter.respond(problem);
 			return;
 		}
 
@@ -164,20 +170,17 @@ export namespace HoldUtils {
 			guildId: store.guild.id,
 			userId: inter.user.id,
 			queueName: queue.name,
+			gameChannel,
 			messageChannelId: channel.id,
 			expiresAt: BigInt(Date.now()) + REQUEST_MINUTES * MINUTE_MS,
-		}).onConflictDoNothing().returning().get();
-		if (!request) {
-			await inter.respond("You've already asked. Wait for someone to answer, or cancel that request first.");
-			return;
-		}
+		}).returning().get();
 		requesterInteractions.set(request.id, inter);
 
 		try {
 			const message = await channel.send({
 				content:
 					`${userMention(request.userId)} needs someone to hold their spot in ${bold(escapeMarkdown(request.queueName))}!\n` +
-					`If you're in a queue, you'll keep your place while you help. This closes <t:${request.expiresAt / 1000n}:R>.`,
+					`If you're in a queue, you'll keep your place while you help. Press ${bold("I can hold")} to see which channel to go to. This closes <t:${request.expiresAt / 1000n}:R>.`,
 				components: [
 					new ActionRowBuilder<ButtonBuilder>().addComponents(
 						new ButtonBuilder().setCustomId(`${ANSWER_ID}:${request.id}`).setLabel("I can hold").setStyle(ButtonStyle.Success),
@@ -214,7 +217,7 @@ export namespace HoldUtils {
 
 		const request = claimRequest(store.guild.id, requestId);
 		const requester = userMention(request.userId);
-		const thanks = `Thanks! ${requester} knows you're coming to hold their spot in ${bold(escapeMarkdown(request.queueName))}.`;
+		const thanks = `Thanks! ${requester} knows you're coming to hold their spot in ${bold(escapeMarkdown(request.queueName))}. Go to channel ${bold(escapeMarkdown(request.gameChannel))}.`;
 		if (!isInQueue(store, helperId)) {
 			await inter.respond({ content: `${thanks} You're not in a queue, so there's no place to keep for you.`, ephemeral: true });
 		}
@@ -224,7 +227,7 @@ export namespace HoldUtils {
 				await inter.respond({ content: `${thanks}\n⚠️ ${problem} You can still help, but you could be called while you do.`, ephemeral: true });
 			}
 			else {
-				const hold = startHold(store, helperId, request.userId);
+				const hold = startHold(store, helperId, request.userId, request.gameChannel);
 				const { content, components } = describe(hold.coveredUserId, hold.endsAt);
 				await inter.respond({ content: `${thanks} You'll keep your place in every queue you're in, and you won't be called.\n${content}`, components, ephemeral: true });
 			}
@@ -339,9 +342,9 @@ export namespace HoldUtils {
 		DisplayUtils.requestDisplaysUpdate({ store: new Store(store.guild), queueIds });
 	}
 
-	function describe(coveredUserId: Snowflake, endsAt: bigint) {
+	function describe(coveredUserId: Snowflake, endsAt: bigint, gameChannel?: string) {
 		return {
-			content: `You're holding for ${userMention(coveredUserId)}. It ends ${bold(`<t:${endsAt / 1000n}:R>`)}.`,
+			content: `You're holding for ${userMention(coveredUserId)}. It ends ${bold(`<t:${endsAt / 1000n}:R>`)}.${gameChannel ? ` Channel: ${bold(escapeMarkdown(gameChannel))}.` : ""}`,
 			components: [
 				new ActionRowBuilder<ButtonBuilder>().addComponents(
 					new ButtonBuilder().setCustomId(END_ID).setLabel("I'm free now").setStyle(ButtonStyle.Success)

@@ -347,6 +347,7 @@ export const HOLD_TABLE = sqliteTable("hold", ({
 	coveredUserId: text("covered_user_id").$type<Snowflake>().notNull(),
 	startedAt: integer("started_at").$type<bigint>().notNull(),
 	endsAt: integer("ends_at").$type<bigint>().notNull(),
+	gameChannel: text("game_channel"), // where to go, if they answered a request
 	active: integer("active", { mode: "boolean" }).notNull().default(true),
 }),
 (table) => ({
@@ -363,6 +364,7 @@ export const HOLD_REQUEST_TABLE = sqliteTable("hold_request", ({
 	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
 	userId: text("user_id").$type<Snowflake>().notNull(),
 	queueName: text("queue_name").notNull(),
+	gameChannel: text("game_channel").notNull().default(""),
 	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
 	messageId: text("message_id").$type<Snowflake>(),
 	expiresAt: integer("expires_at").$type<bigint>().notNull(),

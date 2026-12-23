@@ -36,6 +36,13 @@
       "when": 1798044718423,
       "tag": "0004_hold_requests_and_ready_check_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798046992192,
+      "tag": "0005_hold_request_channel",
+      "breakpoints": true
     }
   ]
 }

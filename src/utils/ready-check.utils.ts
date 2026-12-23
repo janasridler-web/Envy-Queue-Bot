@@ -78,7 +78,7 @@ export namespace ReadyCheckUtils {
 		}
 	}
 
-	async function sendCheck(guild: Guild, userId: Snowflake) {
+	async function sendCheck(guild: Guild, userId: Snowflake, attempt = 1n) {
 		const store = new Store(guild);
 		if (CallNextUtils.isBeingCalled(guild.id, userId) || HoldUtils.getHold(guild.id, userId)) return;
 		const queues = getCheckedQueues(store, userId);
@@ -86,13 +86,13 @@ export namespace ReadyCheckUtils {
 
 		const answerMinutes = queues.map(queue => queue.readyCheckAnswerMinutes).reduce((a, b) => (a > b ? a : b));
 		const check = db.insert(READY_CHECK_TABLE)
-			.values({ guildId: guild.id, userId, expiresAt: BigInt(Date.now()) + answerMinutes * MINUTE_MS })
+			.values({ guildId: guild.id, userId, attempt, expiresAt: BigInt(Date.now()) + answerMinutes * MINUTE_MS })
 			.onConflictDoNothing().returning().get();
 		if (!check) return; // already waiting for an answer
 
 		const channelId = getDisplayChannelId(store, queues);
 		const where = channelId ? channelMention(channelId) : bold(escapeMarkdown(guild.name));
-		const text = `still waiting for ${queuesMention(queues)} in ${where}?\nAnswer <t:${check.expiresAt / 1000n}:R> or you'll be removed.`;
+		const text = `still waiting for ${queuesMention(queues)} in ${where}?\n${describeChances(attempt, getAttempts(queues), check.expiresAt)}`;
 		const components = [
 			new ActionRowBuilder<ButtonBuilder>().addComponents(
 				new ButtonBuilder().setCustomId(`${HERE_ID}:${guild.id}:${userId}`).setLabel("I'm here").setStyle(ButtonStyle.Success),
@@ -133,11 +133,18 @@ export namespace ReadyCheckUtils {
 		for (const { guildId, userId, id } of expired) {
 			const guild = await ClientUtils.getGuild(guildId);
 			if (!guild) continue;
+			if (CallNextUtils.isBeingCalled(guildId, userId)) continue; // one question at a time
 			const check = db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.id, id)).returning().get();
 			if (!check) continue; // answered in the meantime
 
 			const store = new Store(guild);
 			const queues = getCheckedQueues(store, userId);
+			if (queues.length && check.attempt < getAttempts(queues)) {
+				// Send the new one first, so pressing a button on the old one still counts
+				await sendCheck(guild, userId, check.attempt + 1n);
+				await deleteCheckMessage(store, check);
+				continue;
+			}
 			await deleteCheckMessage(store, check);
 			if (!queues.length) continue;
 
@@ -150,7 +157,7 @@ export namespace ReadyCheckUtils {
 				quiet: true,
 			});
 			await StatisticsUtils.recordMissed(store, MissedType.ReadyCheck, userId, queues);
-			const text = `didn't answer the ready check, so you were removed from ${queuesMention(queues)}. You can join again any time.`;
+			const text = `didn't answer ${check.attempt > 1n ? `${check.attempt} ready checks in a row` : "the ready check"}, so you were removed from ${queuesMention(queues)}. You can join again any time.`;
 			const jsMember = await store.jsMember(userId);
 			await jsMember?.send(`You ${text}`).catch(async () => {
 				await sendToFallback(store, jsMember, getDisplayChannelId(store, queues), {
@@ -159,6 +166,17 @@ export namespace ReadyCheckUtils {
 				}).catch(() => null);
 			});
 		}
+	}
+
+	function getAttempts(queues: DbQueue[]) {
+		return queues.map(queue => queue.readyCheckAttempts).reduce((a, b) => (a > b ? a : b), 1n);
+	}
+
+	function describeChances(attempt: bigint, attempts: bigint, expiresAt: bigint) {
+		const deadline = `<t:${expiresAt / 1000n}:R>`;
+		if (attempts <= 1n) return `Answer ${deadline} or you'll be removed.`;
+		if (attempt < attempts) return `Answer ${deadline}. This is check ${attempt} of ${attempts}, and you'll be removed if you miss all ${attempts}.`;
+		return `This is your last chance (${attempt} of ${attempts}). Answer ${deadline} or you'll be removed.`;
 	}
 
 	/** Buttons on a check, pressed either in a DM or in the server. */

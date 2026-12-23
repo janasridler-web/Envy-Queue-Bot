@@ -18,10 +18,12 @@ import { WaitlistChannelOption, WaitlistNumberOption, WaitlistTextOption } from 
 import { AdminCommand } from "../../types/command.types.ts";
 import type { SlashInteraction } from "../../types/interaction.types.ts";
 import { DisplayUtils } from "../../utils/display.utils.ts";
+import { DurationUtils } from "../../utils/duration.utils.ts";
 import { HoldUtils } from "../../utils/hold.utils.ts";
-import { LongQueueUtils } from "../../utils/long-queue.utils.ts";
 import { QueueUtils } from "../../utils/queue.utils.ts";
 import { escapeMarkdown, queueMention, queuesMention } from "../../utils/string.utils.ts";
+
+const HISTORY_MINUTES = 7n * 24n * 60n;
 
 export class WaitlistCommand extends AdminCommand {
 	static readonly ID = "waitlist";
@@ -50,7 +52,7 @@ export class WaitlistCommand extends AdminCommand {
 			return subcommand;
 		})
 		.addSubcommand(subcommand => {
-			subcommand.setName("holds").setDescription("Change how \"Holding for someone\" works in every queue");
+			subcommand.setName("holds").setDescription("Change how holds work in every queue");
 			Object.values(WaitlistCommand.HOLDS_OPTIONS).forEach(option => option.addToCommand(subcommand));
 			return subcommand;
 		})
@@ -68,23 +70,23 @@ export class WaitlistCommand extends AdminCommand {
 	// ====================================================================
 
 	static async waitlist_get(inter: SlashInteraction) {
-		const { holdMinutes, holdsPerDay, readyCheckChannelId } = inter.store.dbGuild();
+		const { holdMinutes, maxHolds, holdIntervalMinutes, readyCheckChannelId } = inter.store.dbGuild();
 		const lines = inter.store.dbQueues().map(queue => {
 			const parts = [
 				`${queue.callTimeoutMinutes} min to answer a call`,
 				queue.readyCheckMinutes
-					? `ready check every ${queue.readyCheckMinutes} min (${queue.readyCheckAnswerMinutes} min to answer)`
+					? `ready check every ${queue.readyCheckMinutes} min (${queue.readyCheckAnswerMinutes} min to answer, ${queue.readyCheckAttempts === 1n ? "1 chance" : `${queue.readyCheckAttempts} chances`})`
 					: "no ready checks",
 			];
 			const limits = compact([
 				queue.longQueueSize && `over ${queue.longQueueSize} waiting`,
-				queue.longQueueWaitMinutes && `longest wait over ${LongQueueUtils.formatWait(queue.longQueueWaitMinutes)}`,
+				queue.longQueueWaitMinutes && `longest wait over ${DurationUtils.format(queue.longQueueWaitMinutes)}`,
 			]);
 			if (limits.length) parts.push(`long queue note when ${limits.join(" or ")}`);
 			return `- ${queueMention(queue)}: ${parts.join(", ")}`;
 		});
-		lines.push(holdsPerDay
-			? `- ${bold("Holds")}: ${holdMinutes} minutes, ${holdsPerDay} per person in 24 hours`
+		lines.push(maxHolds
+			? `- ${bold("Holds")}: ${holdMinutes} minutes, ${maxHolds} per person every ${DurationUtils.format(holdIntervalMinutes)}`
 			: `- ${bold("Holds")}: off`);
 		lines.push(`- ${bold("Ready checks when DMs are blocked")}: ${readyCheckChannelId ? channelMention(readyCheckChannelId) : "the queue's channel"}`);
 		await inter.respond({ content: lines.join("\n").substring(0, 2000) });
@@ -99,6 +101,7 @@ export class WaitlistCommand extends AdminCommand {
 		callTimeout: new WaitlistNumberOption({ id: "call_timeout", minValue: 1, description: "Minutes to answer a call" }),
 		readyCheckEvery: new WaitlistNumberOption({ id: "ready_check_every", minValue: 0, description: "Minutes without using the bot before a ready check (0 = off)" }),
 		readyCheckAnswer: new WaitlistNumberOption({ id: "ready_check_answer", minValue: 1, description: "Minutes to answer a ready check" }),
+		readyCheckAttempts: new WaitlistNumberOption({ id: "ready_check_attempts", minValue: 1, description: "Chances to answer before being removed, 1 to 10 (1 = removed after the first miss)" }),
 		longQueueOver: new WaitlistNumberOption({ id: "long_queue_over", minValue: 0, description: "Show the long queue note when more than this many are waiting (0 = off)" }),
 		longQueueWait: new WaitlistTextOption({ id: "long_queue_wait", description: "Show the note when the longest wait is over this, like 2h 30m (0 = off)" }),
 		longQueueNote: new WaitlistTextOption({ id: "long_queue_note", description: "Extra note shown only while the queue is long" }),
@@ -110,7 +113,7 @@ export class WaitlistCommand extends AdminCommand {
 		const toBigInt = (value: number) => (isNil(value) ? undefined : BigInt(value));
 
 		const waitText = options.longQueueWait.get(inter);
-		const longQueueWaitMinutes = isNil(waitText) ? undefined : LongQueueUtils.parseWait(waitText);
+		const longQueueWaitMinutes = isNil(waitText) ? undefined : DurationUtils.parse(waitText);
 		if (longQueueWaitMinutes === null) {
 			await inter.respond("I couldn't read `long_queue_wait`. Try something like `2h 30m`, `90m` or `3h`. Nothing was changed.");
 			return;
@@ -120,12 +123,18 @@ export class WaitlistCommand extends AdminCommand {
 			callTimeoutMinutes: toBigInt(options.callTimeout.get(inter)),
 			readyCheckMinutes: toBigInt(options.readyCheckEvery.get(inter)),
 			readyCheckAnswerMinutes: toBigInt(options.readyCheckAnswer.get(inter)),
+			readyCheckAttempts: toBigInt(options.readyCheckAttempts.get(inter)),
 			longQueueSize: toBigInt(options.longQueueOver.get(inter)),
 			longQueueWaitMinutes,
 			longQueueNote: options.longQueueNote.get(inter)?.trim().substring(0, 300),
 		}, isNil);
 		if (!Object.keys(update).length) {
 			await inter.respond("Choose at least one setting to change.");
+			return;
+		}
+
+		if (update.readyCheckAttempts > 10n) {
+			await inter.respond("`ready_check_attempts` can be 1 to 10. Nothing was changed.");
 			return;
 		}
 
@@ -177,31 +186,40 @@ export class WaitlistCommand extends AdminCommand {
 	// ====================================================================
 
 	static readonly HOLDS_OPTIONS = {
-		perDay: new WaitlistNumberOption({ id: "per_day", minValue: 0, description: "Holds per person in 24 hours (0 = off)" }),
+		maxHolds: new WaitlistNumberOption({ id: "max_holds", minValue: 0, description: "Holds each person gets per interval (0 = off)" }),
+		interval: new WaitlistTextOption({ id: "interval", description: "How long until a used hold comes back, like 12h or 3d (up to 30 days)" }),
 		minutes: new WaitlistNumberOption({ id: "minutes", minValue: 1, description: "How long one hold lasts" }),
 	};
 
 	static async waitlist_holds(inter: SlashInteraction) {
-		const perDay = WaitlistCommand.HOLDS_OPTIONS.perDay.get(inter);
+		const maxHolds = WaitlistCommand.HOLDS_OPTIONS.maxHolds.get(inter);
+		const intervalText = WaitlistCommand.HOLDS_OPTIONS.interval.get(inter);
 		const minutes = WaitlistCommand.HOLDS_OPTIONS.minutes.get(inter);
-		if (isNil(perDay) && isNil(minutes)) {
+		if (isNil(maxHolds) && isNil(intervalText) && isNil(minutes)) {
 			await inter.respond("Choose at least one setting to change.");
+			return;
+		}
+		const interval = isNil(intervalText) ? undefined : DurationUtils.parse(intervalText);
+		// Used holds are kept for 30 days, so a longer interval couldn't be counted
+		if (interval === null || interval === 0n || interval > 30n * 24n * 60n) {
+			await inter.respond("`interval` needs to be a time up to 30 days, like `12h`, `24h` or `3d`. Nothing was changed.");
 			return;
 		}
 		inter.store.dbGuild(); // make sure the row exists
 		db.update(GUILD_TABLE).set({
-			...(isNil(perDay) ? {} : { holdsPerDay: BigInt(perDay) }),
+			...(isNil(maxHolds) ? {} : { maxHolds: BigInt(maxHolds) }),
+			...(isNil(interval) ? {} : { holdIntervalMinutes: interval }),
 			...(isNil(minutes) ? {} : { holdMinutes: BigInt(minutes) }),
 		}).where(eq(GUILD_TABLE.guildId, inter.store.guild.id)).run();
-		if (perDay === 0) {
-			uniq(HoldUtils.getRecentHolds(inter.store.guild.id, 1n).filter(hold => hold.active).map(hold => hold.userId))
+		if (maxHolds === 0) {
+			uniq(HoldUtils.getRecentHolds(inter.store.guild.id, HISTORY_MINUTES).filter(hold => hold.active).map(hold => hold.userId))
 				.forEach(userId => HoldUtils.endHold(inter.store, userId));
 		}
 
 		DisplayUtils.requestDisplaysUpdate({ store: inter.store, queueIds: inter.store.dbQueues().map(queue => queue.id) });
 		const guild = inter.store.dbGuild();
-		await inter.respond(guild.holdsPerDay
-			? `Holds last ${guild.holdMinutes} minutes, and each person gets ${guild.holdsPerDay} in 24 hours.`
+		await inter.respond(guild.maxHolds
+			? `Holds last ${guild.holdMinutes} minutes, and each person gets ${guild.maxHolds} every ${DurationUtils.format(guild.holdIntervalMinutes)}.`
 			: "Holds are off.", true);
 	}
 
@@ -210,7 +228,7 @@ export class WaitlistCommand extends AdminCommand {
 	// ====================================================================
 
 	static async waitlist_hold_history(inter: SlashInteraction) {
-		const byUser = groupBy(HoldUtils.getRecentHolds(inter.store.guild.id, 7n), hold => hold.userId);
+		const byUser = groupBy(HoldUtils.getRecentHolds(inter.store.guild.id, HISTORY_MINUTES), hold => hold.userId);
 		const lines = sortBy(Object.entries(byUser), ([, holds]) => -holds.length).map(([userId, holds]) =>
 			`- ${userMention(userId)}: ${holds.length}, for ${uniq(holds.map(hold => userMention(hold.coveredUserId))).join(", ")}` +
 			(holds.some(hold => hold.active) ? " (holding now)" : "")

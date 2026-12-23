@@ -36,7 +36,7 @@ const schema = await import("../src/db/schema.ts");
 const { DisplayUtils } = await import("../src/utils/display.utils.ts");
 const { ScheduleUtils } = await import("../src/utils/schedule.utils.ts");
 const { PriorityUtils } = await import("../src/utils/priority.utils.ts");
-const { LongQueueUtils } = await import("../src/utils/long-queue.utils.ts");
+const { DurationUtils } = await import("../src/utils/duration.utils.ts");
 const { WaitlistUtils } = await import("../src/utils/waitlist.utils.ts");
 const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 
@@ -135,9 +135,9 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE]) db.delete(table).run();
-	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
-	db.update(schema.GUILD_TABLE).set({ holdsPerDay: 0n, readyCheckChannelId: null, logChannelId: null, logScope: null }).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE]) db.delete(table).run();
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, logChannelId: null, logScope: null }).run();
 	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
@@ -247,9 +247,9 @@ test("ready checks by DM: one for all queues, answered, ignored and blocked", as
 
 test("holds: skipped but keep their place, limited, and followed by a ready check", async () => {
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 600n }).run();
-	assert.match((await slash("1", "waitlist", "holds", { per_day: 2 })).text(), /2 in 24 hours/);
+	assert.match((await slash("1", "waitlist", "holds", { max_holds: 2 })).text(), /2 every 24h/);
 	await join("10"); await join("11"); await redraw();
-	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull", "Holding for someone"]]);
+	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull"], ["I am holding", "I need hold"]]);
 	const cover = (u: string, who: string) => handle(interaction(u, "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member(who).user } }));
 	assert.match((await onBoard("30", "hold")).text(), /aren't in a queue/);
 	assert.match((await cover("10", "10")).text(), /for yourself/);
@@ -258,7 +258,7 @@ test("holds: skipped but keep their place, limited, and followed by a ready chec
 	assert.match((await cover("11", "40")).text(), /already holding for that person/);
 	await call("20"); assert.equal(CallNextUtils.getActiveCall(G, 1n).userId, "11");
 	assert.match((await cover("11", "41")).text(), /been called/);
-	await redraw(); assert.equal(boardButtons(1).length, 2); // six buttons need a second row
+	await redraw(); assert.equal(boardButtons(1).length, 2); // Cancel Call joins the first row, the hold buttons stay put
 	const ping = find(main, "call-accept"); await press("11", ping.customId, ping);
 	assert.match((await onBoard("20", "call-next")).text(), /holding for someone/);
 	await minutes(30); assert.ok(find(dm("10"), "ready-here"));
@@ -291,8 +291,8 @@ test("long queue note by longest wait appears on its own, right above the names"
 	await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 0 });
 	await minutes(100); await redraw(); assert.match(boardText(1), /One hour/);
 	await slash("1", "waitlist", "set", { queues: "1", long_queue_wait: "off" }); await redraw(); assert.doesNotMatch(boardText(1), /One hour/);
-	for (const [text, expected] of [["2h 30m", 150n], ["2h30", 150n], ["90m", 90n], ["2.5h", 150n], ["2:30", 150n], ["3 hours", 180n], ["45 mins", 45n], ["0", 0n], ["30", null], ["", null], ["soon", null]] as const) {
-		assert.equal(LongQueueUtils.parseWait(text), expected, text);
+	for (const [text, expected] of [["2h 30m", 150n], ["2h30", 150n], ["90m", 90n], ["2.5h", 150n], ["2:30", 150n], ["3 hours", 180n], ["45 mins", 45n], ["3d", 4320n], ["1d 12h", 2160n], ["7 days", 10080n], ["2d 30", null], ["0", 0n], ["30", null], ["", null], ["soon", null]] as const) {
+		assert.equal(DurationUtils.parse(text), expected, text);
 	}
 });
 
@@ -361,4 +361,77 @@ test("scheduled priority leaves hand-set priority alone and catches up after dow
 	await ScheduleUtils.executeScheduledCommand(G, add.id); await ScheduleUtils.executeScheduledCommand(G, remove.id);
 	assert.deepEqual(new Store(guild).dbPrioritized().map(p => p.priorityOrder), [2n]);
 	ScheduleUtils.deleteSchedules(G, [add.id, remove.id]);
+});
+
+test("being put back changes the player's own message", async () => {
+	await join("10"); await join("11"); await call("20");
+	let ping = find(main, "call-accept"); const yes = await press("10", ping.customId, ping); assert.match(yes.text(), /Go to channel/);
+	let back = find(privates, "call-put-back"); await press("20", back.customId, back);
+	assert.match(yes.text(), /put back in your original position in the \*\*Duskmanders\*\* queue.*number 1/); assert.doesNotMatch(yes.text(), /Go to channel/);
+	assert.equal(dm("10").msgs.size, 0);
+
+	await call("20"); ping = find(main, "call-accept"); const late = await press("10", ping.customId, ping);
+	late.editReply = async () => { throw new Error("Invalid Webhook Token"); }; // more than 15 minutes later
+	back = find(privates, "call-put-back"); await press("20", back.customId, back);
+	assert.match([...dm("10").msgs.values()].at(-1).content, /put back in your original position/);
+});
+
+test("the hold limit covers an interval that admins choose", async () => {
+	await slash("1", "waitlist", "holds", { max_holds: 1, interval: "2h" });
+	assert.match((await slash("1", "waitlist", "get")).text(), /30 minutes, 1 per person every 2h/);
+	for (const bad of ["31d", "0", "5"]) assert.match((await slash("1", "waitlist", "holds", { interval: bad })).text(), /up to 30 days/);
+	assert.equal(new Store(guild).dbGuild().holdIntervalMinutes, 120n);
+	const cover = (u: string, who: string) => handle(interaction(u, "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member(who).user } }));
+	await join("10"); assert.match((await onBoard("10", "hold")).text(), /1 of 1 holds left. The limit covers the last 2h/);
+	await cover("10", "40"); await press("10", "hold-end");
+	assert.match((await onBoard("10", "hold")).text(), /used all 1 of your holds for the last 2h/);
+	await minutes(121); assert.match((await onBoard("10", "hold")).text(), /1 of 1 holds left/);
+	await slash("1", "waitlist", "holds", { interval: "3d" }); assert.match((await onBoard("10", "hold")).text(), /last 3 days/);
+});
+
+test("I need hold: a queued helper is put on hold, others just help", async () => {
+	await join("10"); await join("11"); await redraw();
+	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull"]]);
+	await slash("1", "waitlist", "holds", { max_holds: 1 }); await redraw();
+	assert.ok(board(1).components[1].components.every((b: any) => b.style === 1), "both are blue");
+
+	await onBoard("30", "hold-request"); let ask = find(main, "hold-answer");
+	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [] });
+	assert.match((await onBoard("30", "hold-request")).text(), /already asked/);
+	assert.match((await press("30", ask.customId, ask)).text(), /can't hold for yourself/);
+	const helped = await press("10", ask.customId, ask);
+	assert.match(helped.text(), /keep your place in every queue.*won't be called/); assert.equal(helped.out[0].ephemeral, true); assert.ok(find(helped.out, "hold-end"));
+	assert.equal(find(main, "hold-answer"), undefined); assert.equal(privates.at(-1).to, "30"); assert.match(privates.at(-1).content, /<@10> \(user\\_10\) is coming/);
+	await redraw(); assert.match(boardText(1), /<@10>.*holding for <@30>/); await call("20"); assert.equal(CallNextUtils.getActiveCall(G, 1n).userId, "11");
+	assert.match((await press("12", ask.customId, ask)).text(), /already been answered/);
+	assert.match((await onBoard("30", "hold-request")).text(), /already holding for you/);
+
+	await onBoard("31", "hold-request"); ask = find(main, "hold-answer");
+	assert.match((await press("11", ask.customId, ask)).text(), /been called/); assert.match((await press("10", ask.customId, ask)).text(), /already holding for someone/);
+	assert.match((await press("40", ask.customId, ask)).text(), /not in a queue/); assert.equal(db.select().from(schema.HOLD_TABLE).all().length, 1);
+
+	await press("10", "hold-end"); await onBoard("32", "hold-request"); ask = find(main, "hold-answer");
+	assert.match((await press("10", ask.customId, ask)).text(), /used all 1.*could be called/); assert.equal(db.select().from(schema.HOLD_TABLE).all().length, 1);
+
+	await onBoard("33", "hold-request"); ask = find(main, "hold-request-cancel");
+	assert.match((await press("34", ask.customId, ask)).text(), /Only the person who asked/); await press("33", ask.customId, ask); assert.equal(find(main, "hold-answer"), undefined);
+	await onBoard("33", "hold-request"); await minutes(10); assert.equal(find(main, "hold-answer"), undefined); assert.match(privates.at(-1).content, /Nobody answered/);
+	await onBoard("33", "hold-request"); await join("12"); await handle(interaction("12", "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member("33").user } }));
+	assert.equal(find(main, "hold-answer"), undefined, "closed when someone holds directly");
+});
+
+test("activity checks give several chances before removing anyone", async () => {
+	assert.match((await slash("1", "waitlist", "set", { queues: "1", ready_check_attempts: 11 })).text(), /1 to 10/);
+	await slash("1", "waitlist", "set", { queues: "1", ready_check_every: 60, ready_check_answer: 5, ready_check_attempts: 3 });
+	assert.match((await slash("1", "waitlist", "get")).text(), /5 min to answer, 3 chances/);
+	await join("10"); await minutes(61);
+	const only = (text: RegExp) => { const all = [...dm("10").msgs.values()]; assert.equal(all.length, 1); assert.match(all[0].content, text); };
+	only(/check 1 of 3/); await minutes(5); only(/check 2 of 3/); await minutes(5); only(/last chance \(3 of 3\)/);
+	assert.deepEqual(waiting(1), ["10"]); assert.equal(db.select().from(schema.MISSED_TABLE).all().length, 0);
+	await minutes(5); only(/didn't answer 3 ready checks in a row/); assert.deepEqual(waiting(1), []);
+	assert.equal(db.select().from(schema.MISSED_TABLE).all().length, 1, "counts as one miss");
+
+	dm("10").msgs.clear(); await join("10"); await minutes(61); await minutes(5); only(/check 2 of 3/);
+	const answer = find(dm("10"), "ready-here"); await handle(interaction("10", "isButton", { customId: answer.customId, guild: null, guildId: null, member: null, message: {} }));
+	await minutes(5); assert.deepEqual(waiting(1), ["10"]); dm("10").msgs.clear(); await minutes(60); only(/check 1 of 3/); // answering starts over
 });

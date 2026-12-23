@@ -8,8 +8,8 @@ export class HoldButton extends EveryoneButton {
 	static readonly ID = "hold";
 
 	customId = HoldButton.ID;
-	label = "Holding for someone";
-	style = ButtonStyle.Secondary;
+	label = "I am holding";
+	style = ButtonStyle.Primary;
 
 	async handle(inter: ButtonInteraction) {
 		await HoldUtils.handleButton(inter);

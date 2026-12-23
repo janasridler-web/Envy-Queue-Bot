@@ -12,7 +12,7 @@ import {
 	roleMention,
 	type Snowflake,
 } from "discord.js";
-import { chunk, compact, isNil, uniq } from "lodash-es";
+import { chunk, compact, isNil, partition, uniq } from "lodash-es";
 
 import { BUTTONS } from "../buttons/buttons.loader.ts";
 import { JoinButton } from "../buttons/buttons/join.button.ts";
@@ -30,6 +30,7 @@ import { InteractionUtils } from "./interaction.utils.ts";
 import { map } from "./misc.utils.ts";
 import { commandMention, memberMention, membersMention, mentionablesMention, queueMention, scheduleMention, timeMention } from "./string.utils.ts";
 import { CallNextButton } from "../buttons/buttons/call-next.button.ts";
+import { HoldRequestButton } from "../buttons/buttons/hold-request.button.ts";
 import { HoldButton } from "../buttons/buttons/hold.button.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { LongQueueUtils } from "./long-queue.utils.ts";
@@ -569,8 +570,9 @@ export namespace DisplayUtils {
 		buttons.push(BUTTONS.get(CancelCallButton.ID));
 	}
 
-	if (buttons.some(button => button.customId === JoinButton.ID) && store.dbGuild().holdsPerDay) {
+	if (buttons.some(button => button.customId === JoinButton.ID) && store.dbGuild().maxHolds) {
 		buttons.push(BUTTONS.get(HoldButton.ID));
+		buttons.push(BUTTONS.get(HoldRequestButton.ID));
 	}
 
 	return buttons.map(button => {
@@ -582,6 +584,10 @@ export namespace DisplayUtils {
 
 		return builder;
 	});
+	}
+
+	function isHoldButton(button: ButtonBuilder) {
+		return [HoldButton.ID, HoldRequestButton.ID].includes((button.data as { custom_id: string }).custom_id);
 	}
 
 	function buildButton(button: Button): ButtonBuilder {
@@ -598,8 +604,8 @@ export namespace DisplayUtils {
 		return {
 			embeds,
 			components: buttons?.length
-				// Discord allows 5 buttons per row
-				? chunk(buttons, 5).map(row => new ActionRowBuilder<ButtonBuilder>().addComponents(row).toJSON())
+				// Hold buttons go on their own row, so the others don't move. Discord allows 5 per row.
+				? partition(buttons, button => !isHoldButton(button)).flatMap(group => chunk(group, 5)).map(row => new ActionRowBuilder<ButtonBuilder>().addComponents(row).toJSON())
 				: [],
 		};
 	}

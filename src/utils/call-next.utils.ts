@@ -13,7 +13,7 @@ import {
 import { and, eq, gt, lte } from "drizzle-orm";
 
 import { db } from "../db/db.ts";
-import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
+import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, type DbAcceptedCall, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
 import { MemberRemovalReason, MissedType } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
@@ -42,6 +42,9 @@ export namespace CallNextUtils {
 
 	// Lets the result of a call be shown only to the leader. Lost on restart, then the channel is used instead.
 	const leaderInteractions = new Map<bigint, ModalInteraction>();
+
+	// The "Go to channel" message of people on their way, so it can be changed if they're put back
+	const acceptedInteractions = new Map<bigint, ButtonInteraction>();
 
 	export function getActiveCall(guildId: Snowflake, queueId: bigint) {
 		return db.select().from(ACTIVE_CALL_TABLE)
@@ -181,6 +184,7 @@ export namespace CallNextUtils {
 				: "No problem. You've been removed from this queue.",
 			ephemeral: true,
 		});
+		if (acceptedId) acceptedInteractions.set(acceptedId, inter);
 
 		if (queue && member) {
 			await MemberUtils.deleteMembers({
@@ -325,7 +329,28 @@ export namespace CallNextUtils {
 
 		DisplayUtils.requestDisplayUpdate({ store, queueId: accepted.queueId });
 		const queue = store.dbQueues().get(accepted.queueId);
+		await tellPutBack(store, queue, accepted);
 		await MemberUtils.modifyMemberRoles(store, accepted.userId, queue.roleInQueueId, "add");
+	}
+
+	/** Swaps their "Go to channel" message. Discord allows that for 15 minutes, and not after a restart. Then they get a DM. */
+	async function tellPutBack(store: Store, queue: DbQueue, accepted: DbAcceptedCall) {
+		const position = [...store.dbMembers().filter(member => member.queueId === queue.id).values()]
+			.findIndex(member => member.userId === accepted.userId) + 1;
+		const content =
+			`You've been put back in your original position in the ${queueMention(queue)} queue, because the party didn't work out. ` +
+			`You don't need to go to the channel any more. You're number ${position}.`;
+
+		const inter = acceptedInteractions.get(accepted.id);
+		acceptedInteractions.delete(accepted.id);
+		try {
+			if (!inter) throw new Error("No message to change");
+			await (inter as any).editReply({ content, components: [] });
+		}
+		catch {
+			const jsMember = await store.jsMember(accepted.userId);
+			await jsMember?.send(content).catch(() => null);
+		}
 	}
 
 	/** Calls someone accepted recently, for looking up the channel again. */
@@ -338,7 +363,8 @@ export namespace CallNextUtils {
 	}
 
 	export function deleteOldAccepted() {
-		db.delete(ACCEPTED_CALL_TABLE).where(lte(ACCEPTED_CALL_TABLE.expiresAt, BigInt(Date.now()))).run();
+		db.delete(ACCEPTED_CALL_TABLE).where(lte(ACCEPTED_CALL_TABLE.expiresAt, BigInt(Date.now()))).returning().all()
+			.forEach(accepted => acceptedInteractions.delete(accepted.id));
 	}
 
 	// ====================================================================

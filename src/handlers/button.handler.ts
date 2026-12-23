@@ -55,6 +55,12 @@ export class ButtonHandler implements Handler {
 			case HoldUtils.END_ID:
 				await HoldUtils.handleEnd(this.inter);
 				break;
+			case HoldUtils.ANSWER_ID:
+				await HoldUtils.answerRequest(this.inter, BigInt(id));
+				break;
+			case HoldUtils.CANCEL_REQUEST_ID:
+				await HoldUtils.cancelRequest(this.inter, BigInt(id));
+				break;
 			case ReadyCheckUtils.HERE_ID:
 			case ReadyCheckUtils.LEAVE_ID:
 				await ReadyCheckUtils.handleAnswer(this.inter as any);

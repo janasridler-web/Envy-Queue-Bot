@@ -37,8 +37,8 @@ Built with [Discord.js](https://discord.js.org/).
 
 - **Call Next** asks the leader for the in-game channel, then pings the next player with **On my way** and **Can't make it** buttons. Either answer takes them off that queue. The channel is only shown to the player once they press **On my way**, and `/positions` shows it again for 30 minutes.
 - The leader sees the answer privately, with a **Put back** button in case the party falls through.
-- **Ready checks** ask people who haven't used the bot for a while if they're still waiting, and remove them if they don't answer. They're sent by DM, or in the queue's channel if the person blocks DMs. Off until set with `/waitlist set`.
-- **Holding for someone** lets a member keep their place without being called while they cover for another player. Off until set with `/waitlist holds`.
+- **Ready checks** ask people who haven't used the bot for a while if they're still waiting, and remove them if they don't answer. They're sent by DM, or in the queue's channel if the person blocks DMs. Off until set with `/waitlist set`, which can also give people several chances (`ready_check_attempts`).
+- **I am holding** lets a member keep their place without being called while they cover for another player. **I need hold** asks the channel for someone to do that. Whoever answers is put on hold if they're in a queue. Off until set with `/waitlist holds`, which also sets how many holds each person gets and how often.
 - `/waitlist set` also changes how long people have to answer. It can add a note that only shows while a queue is long: over a number of people (`long_queue_over`), when the longest wait passes a time like `2h 30m` (`long_queue_wait`), or either.
 - `/waitlist check-channel` picks a channel for ready checks when someone blocks DMs. Without it, or if they can't see that channel, the check goes in the queue's channel.
 - `/afk statistics` shows the top 15 players by missed calls (last 7 days and all time) and by missed ready checks (last 30 days). Only the admin who runs it sees it. Misses are also written to the `/logging` channel if one is set.

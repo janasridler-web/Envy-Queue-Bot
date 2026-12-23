@@ -6,6 +6,7 @@ import { LeaveButton } from "./buttons/leave.button.ts";
 import { MyPositionsButton } from "./buttons/my-positions.button.ts";
 import { PullButton } from "./buttons/pull.button.ts";
 import { CallNextButton } from "./buttons/call-next.button.ts";
+import { HoldRequestButton } from "./buttons/hold-request.button.ts";
 import { HoldButton } from "./buttons/hold.button.ts";
 import { CancelCallButton } from "./buttons/cancel-call.button.ts";
 
@@ -17,4 +18,5 @@ export const BUTTONS = new Collection<string, Button>([
     [CallNextButton.ID, new CallNextButton()],
     [CancelCallButton.ID, new CancelCallButton()],
     [HoldButton.ID, new HoldButton()],
+    [HoldRequestButton.ID, new HoldRequestButton()],
 ]);

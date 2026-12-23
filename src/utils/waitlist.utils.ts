@@ -22,6 +22,7 @@ export namespace WaitlistUtils {
 				CallNextUtils.expireCalls,
 				CallNextUtils.deleteOldAccepted,
 				HoldUtils.expireHolds,
+				HoldUtils.expireRequests,
 				ReadyCheckUtils.expireChecks,
 				ReadyCheckUtils.sendDueChecks,
 				LongQueueUtils.updateDisplays,

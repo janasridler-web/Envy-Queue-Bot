@@ -36,9 +36,10 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	adminsAdded: integer("admins_added").$type<bigint>().notNull().default(0n),
 	archivedMembersAdded: integer("archived_members_added").$type<bigint>().notNull().default(0n),
 
-	// "Holding for someone". 0 holds per day turns it off.
+	// "I am holding" and "I need hold". 0 holds turns both off.
 	holdMinutes: integer("hold_minutes").$type<bigint>().notNull().default(30n),
-	holdsPerDay: integer("holds_per_day").$type<bigint>().notNull().default(0n),
+	maxHolds: integer("holds_per_day").$type<bigint>().notNull().default(0n), // per person per interval
+	holdIntervalMinutes: integer("hold_interval_minutes").$type<bigint>().notNull().default(1440n),
 
 	// Where ready checks go if someone blocks DMs. null = the queue's own channel.
 	readyCheckChannelId: text("ready_check_channel_id").$type<Snowflake>(),
@@ -83,6 +84,7 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	callTimeoutMinutes: integer("call_timeout_minutes").$type<bigint>().notNull().default(5n),
 	readyCheckMinutes: integer("ready_check_minutes").$type<bigint>(), // null = no ready checks
 	readyCheckAnswerMinutes: integer("ready_check_answer_minutes").$type<bigint>().notNull().default(10n),
+	readyCheckAttempts: integer("ready_check_attempts").$type<bigint>().notNull().default(1n), // unanswered checks before removal
 	longQueueSize: integer("long_queue_size").$type<bigint>(),
 	longQueueWaitMinutes: integer("long_queue_wait_minutes").$type<bigint>(),
 	longQueueNote: text("long_queue_note"),
@@ -326,6 +328,7 @@ export const READY_CHECK_TABLE = sqliteTable("ready_check", ({
 	// only set when the check had to go in a server channel instead of a DM
 	messageChannelId: text("message_channel_id").$type<Snowflake>(),
 	messageId: text("message_id").$type<Snowflake>(),
+	attempt: integer("attempt").$type<bigint>().notNull().default(1n),
 	expiresAt: integer("expires_at").$type<bigint>().notNull(),
 }),
 (table) => ({
@@ -351,6 +354,24 @@ export const HOLD_TABLE = sqliteTable("hold", ({
 }));
 
 export type DbHold = typeof HOLD_TABLE.$inferSelect;
+
+
+// Someone asking for a person to hold their spot, until it's answered or runs out
+export const HOLD_REQUEST_TABLE = sqliteTable("hold_request", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	queueName: text("queue_name").notNull(),
+	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
+	messageId: text("message_id").$type<Snowflake>(),
+	expiresAt: integer("expires_at").$type<bigint>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.userId),
+}));
+
+export type DbHoldRequest = typeof HOLD_REQUEST_TABLE.$inferSelect;
 
 
 // Every call and ready check someone didn't answer, for /afk statistics

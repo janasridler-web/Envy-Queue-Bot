@@ -37,6 +37,7 @@ const { DisplayUtils } = await import("../src/utils/display.utils.ts");
 const { ScheduleUtils } = await import("../src/utils/schedule.utils.ts");
 const { PriorityUtils } = await import("../src/utils/priority.utils.ts");
 const { DurationUtils } = await import("../src/utils/duration.utils.ts");
+const { AwayDateUtils } = await import("../src/utils/away-date.utils.ts");
 const { WaitlistUtils } = await import("../src/utils/waitlist.utils.ts");
 const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 
@@ -135,9 +136,9 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE]) db.delete(table).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
-	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, logChannelId: null, logScope: null }).run();
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
 	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
@@ -438,4 +439,81 @@ test("activity checks give several chances before removing anyone", async () => 
 	dm("10").msgs.clear(); await join("10"); await minutes(61); await minutes(5); only(/check 2 of 3/);
 	const answer = find(dm("10"), "ready-here"); await handle(interaction("10", "isButton", { customId: answer.customId, guild: null, guildId: null, member: null, message: {} }));
 	await minutes(5); assert.deepEqual(waiting(1), ["10"]); dm("10").msgs.clear(); await minutes(60); only(/check 1 of 3/); // answering starts over
+});
+
+const awayForm = (u: string, start: string, back: string, activity = "unavailable", id = "new") => handle(interaction(u, "isModalSubmit", {
+	customId: `away-form:${id}`, fields: { getTextInputValue: (k: string) => ({ start, back } as any)[k], getStringSelectValues: () => [activity] },
+}));
+const dayText = async (date?: string) => (await slash("1", "away-admin", "day", { date })).out[0].embeds[0].description;
+
+test("away dates are read however people type them, but never guessed", () => {
+	const from = "2026-12-24";
+	for (const [text, expected] of [
+		["28 Dec", "2026-12-28"], ["Dec 28", "2026-12-28"], ["december 28th, 2026", "2026-12-28"], ["28dec", "2026-12-28"], ["2026-12-28", "2026-12-28"], ["12/28", "2026-12-28"],
+		["28/12/2026", "2026-12-28"], ["Jan 5", "2027-01-05"], ["5/5", "2027-05-05"], ["24 dec", "2026-12-24"], ["1 Sept", "2027-09-01"],
+	]) assert.equal(AwayDateUtils.parse(text, from), expected, text);
+	assert.throws(() => AwayDateUtils.parse("5/6", from), /two different days.*"5 Jun" or "6 May"/);
+	for (const bad of ["Feb 30", "soon", "", "13/13", "28", "32 Dec", "Foo 3", "2026-13-01"]) assert.throws(() => AwayDateUtils.parse(bad, from), /couldn't read/, bad);
+});
+
+test("time away: form, overlaps, changing and cancelling", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	const form = (await slash("10", "away", "add")).modal;
+	assert.deepEqual(form.components.map((c: any) => c.label), ["When are you leaving?", "When will you be back?", "How active will you be?"]);
+	assert.deepEqual(form.components[2].component.options.map((o: any) => o.label), ["Limited", "Unavailable"]);
+
+	const saved = await awayForm("10", "28 Dec", "Jan 5", "limited");
+	assert.match(saved.text(), /Mon, Dec 28, 2026.*back \*\*Tue, Jan 5, 2027.*limited/); assert.equal(saved.deferred, true);
+	assert.match((await awayForm("10", "3 Jan", "10 Jan")).text(), /already said you're away.*Nothing was saved/);
+	assert.match((await awayForm("10", "5 Jan", "10 Jan")).text(), /Saved/, "leaving the day you're back is fine");
+	for (const [start, back, why] of [["10 Feb", "2027-02-10", /isn't after you leave/], ["1 Dec", "10 Dec", /already over/], ["1 Feb 2027", "1 Mar 2029", /more than a year/], ["5/6", "7 Jun", /two different days/]] as const) {
+		assert.match((await awayForm("10", start, back)).text(), why);
+	}
+	const fix = (await press("10", "away-retry")).modal; assert.equal(fix.components[0].component.value, "5/6"); assert.equal(fix.components[1].component.value, "7 Jun");
+	assert.match((await awayForm("11", "20 Dec", "27 Dec")).text(), /Saved.*Dec 20, 2026/, "people can fill it in after leaving");
+
+	const list = (await slash("10", "away", "list")).out[0]; assert.equal(list.ephemeral, true); assert.equal(list.components.length, 2);
+	const edit = list.components[0].components[0].custom_id; const id = edit.split(":")[1];
+	const change = (await press("10", edit)).modal; assert.equal(change.components[0].component.value, "2026-12-28"); assert.equal(change.components[2].component.options[0].default, true);
+	assert.match((await awayForm("10", "2026-12-29", "2027-01-05", "unavailable", id)).text(), /Updated.*Dec 29/);
+	assert.match((await press("11", edit)).text(), /already been cancelled/, "nobody can change someone else's");
+	await press("11", `away-cancel:${id}`); assert.match((await awayForm("11", "1 Mar", "3 Mar", "limited", id)).text(), /has been cancelled/);
+	assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 3);
+	assert.match((await press("10", `away-cancel:${id}`)).text(), /^Cancelled.*Dec 29/); assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 2);
+	assert.equal(waiting(1).length, 0);
+});
+
+test("time away: admins look up a person or a day, and nobody else can", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	await awayForm("10", "20 Dec", "27 Dec", "limited"); await awayForm("10", "10 Jan", "12 Jan"); await awayForm("11", "24 Dec", "25 Dec");
+	assert.match(await dayText(), /\*\*Unavailable\*\* \(1\)\n- <@11> \(user\\_11\), back Fri, Dec 25, 2026\n\n\*\*Limited\*\* \(1\)\n- <@10>/);
+	assert.doesNotMatch(await dayText("25 Dec"), /<@11>/, "not away on the day they're back"); assert.match(await dayText("26 Dec"), /<@10>/); assert.match(await dayText("27 Dec"), /Nobody/); assert.match(await dayText("20 Dec"), /<@10>/);
+	assert.match((await slash("1", "away-admin", "day", { date: "5/6" })).text(), /two different days/);
+	const next = await press("1", "away-day:2027-01-11"); assert.equal(next.updated, true); assert.match(next.out[0].embeds[0].title, /Mon, Jan 11, 2027/); assert.match(next.out[0].embeds[0].description, /<@10>/);
+	assert.deepEqual(next.out[0].components[0].components.map((b: any) => b.custom_id), ["away-day:2027-01-10", "away-day:2027-01-12"]);
+
+	const person = async () => (await slash("1", "away-admin", "person", { user: member("10").user })).out[0].embeds[0].description;
+	assert.match(await person(), /Away now[^]*Dec 20[^]*Coming up[^]*Jan 10/);
+	mock.timers.setTime(Date.UTC(2027, 0, 20)); assert.match(await person(), /Last 90 days[^]*Jan 10[^]*Dec 20/); assert.doesNotMatch(await person(), /Away now/);
+	for (const sub of ["person", "day", "channel"]) assert.match(JSON.stringify((await slash("11", "away-admin", sub, { user: member("10").user })).out), /admin access/);
+	const sneaky = await press("11", "away-day:2027-01-11"); assert.doesNotMatch(JSON.stringify(sneaky.out), /<@10>/);
+	mock.timers.setTime(Date.UTC(2027, 5, 1)); await awayForm("12", "2 Jun", "5 Jun"); assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 1, "old entries are deleted");
+
+	for (let u = 200; u < 320; u++) db.insert(schema.AWAY_TABLE).values({ guildId: G, userId: `1000000000000000${u}`, username: `a_long_username_${u}`, startDate: "2027-07-01", backDate: "2027-07-03", activity: (u % 2 ? "limited" : "unavailable") as any }).run();
+	const long = await dayText("2 Jul"); assert.ok(long.length <= 4096); assert.match(long, /Unavailable\*\* \(60\)[^]*and \d+ more[^]*Limited\*\* \(60\)[^]*and \d+ more/);
+});
+
+test("the time away form lives in its own channel", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	const before = main.msgs.size;
+	await slash("1", "away-admin", "channel", { channel: checks });
+	const panel = find(checks, "away-open"); assert.ok(panel); assert.equal(main.msgs.size, before, "nothing in the queue channel");
+	assert.ok((await press("10", "away-open", panel)).modal);
+	await awayForm("10", "28 Dec", "5 Jan"); assert.equal(checks.msgs.size, 1, "answers aren't posted");
+	assert.match((await press("10", "away-mine", panel)).text(), /Dec 28/);
+	await slash("1", "away-admin", "channel", { channel: log }); assert.equal(find(checks, "away-open"), undefined); assert.ok(find(log, "away-open"));
+	await slash("1", "away-admin", "channel"); assert.equal(find(log, "away-open"), undefined);
+	const real = checks.permissionsFor; checks.permissionsFor = () => ({ has: () => false });
+	assert.match((await slash("1", "away-admin", "channel", { channel: checks })).text(), /can't post/); checks.permissionsFor = real;
+	process.env.DEFAULT_SCHEDULE_TIMEZONE = "asia/singapore"; assert.equal(AwayDateUtils.today(), "2026-12-25"); delete process.env.DEFAULT_SCHEDULE_TIMEZONE;
 });

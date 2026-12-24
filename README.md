@@ -44,6 +44,15 @@ Built with [Discord.js](https://discord.js.org/).
 - `/afk statistics` shows the top 15 players by missed calls (last 7 days and all time) and by missed ready checks (last 30 days). Only the admin who runs it sees it. Misses are also written to the `/logging` channel if one is set.
 - `/schedule add` can turn priority on and off for a role or person at set times. See [docs/scheduled-priority.md](docs/scheduled-priority.md).
 
+## Time away
+
+A form for people who'll be away for a while. It's separate from the queues, and doesn't change anyone's place in them.
+
+- `/away-admin channel` posts the form's button in a channel. `/away add` opens the same form anywhere.
+- The form asks for the day they leave, the day they're back, and whether they'll have limited activity or be unavailable. `/away list` lets them change or cancel it.
+- `/away-admin person` shows when someone is away. `/away-admin day` shows everyone who is away on a day. Both are only visible to the admin who runs them.
+- "Today" follows `DEFAULT_SCHEDULE_TIMEZONE`. Finished entries are deleted after 90 days.
+
 After updating, run `npx drizzle-kit migrate` before starting the bot. The Docker image does this by itself.
 
 ## Commands for admins

@@ -3,6 +3,8 @@ import { Collection } from "discord.js";
 import type { Command } from "../types/command.types.ts";
 import { AdminsCommand } from "./commands/admins.command.ts";
 import { AfkCommand } from "./commands/afk.command.ts";
+import { AwayCommand } from "./commands/away.command.ts";
+import { AwayAdminCommand } from "./commands/away-admin.command.ts";
 import { BlacklistCommand } from "./commands/blacklist.command.ts";
 import { ClearCommand } from "./commands/clear.command.ts";
 import { DeleteMyDataCommand } from "./commands/delete-my-data.command.ts";
@@ -28,6 +30,8 @@ import { WhitelistCommand } from "./commands/whitelist.command.ts";
 export const COMMANDS = new Collection<string, Command>([
 	[AdminsCommand.ID, new AdminsCommand()],
 	[AfkCommand.ID, new AfkCommand()],
+	[AwayCommand.ID, new AwayCommand()],
+	[AwayAdminCommand.ID, new AwayAdminCommand()],
 	[BlacklistCommand.ID, new BlacklistCommand()],
 	[ClearCommand.ID, new ClearCommand()],
 	[DeleteMyDataCommand.ID, new DeleteMyDataCommand()],

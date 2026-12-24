@@ -43,6 +43,13 @@
       "when": 1798046992192,
       "tag": "0005_hold_request_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798152767636,
+      "tag": "0006_time_away",
+      "breakpoints": true
     }
   ]
 }

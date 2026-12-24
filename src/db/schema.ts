@@ -3,6 +3,7 @@ import { index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-co
 import { get } from "lodash-es";
 
 import {
+	AwayActivity,
 	Color,
 	DisplayUpdateType,
 	MemberDisplayType,
@@ -43,6 +44,10 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 
 	// Where ready checks go if someone blocks DMs. null = the queue's own channel.
 	readyCheckChannelId: text("ready_check_channel_id").$type<Snowflake>(),
+
+	// The message with the time away form's button
+	awayChannelId: text("away_channel_id").$type<Snowflake>(),
+	awayMessageId: text("away_message_id").$type<Snowflake>(),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -393,6 +398,25 @@ export const MISSED_TABLE = sqliteTable("missed", ({
 }));
 
 export type DbMissed = typeof MISSED_TABLE.$inferSelect;
+
+
+// When people are away for a while. Not related to queues.
+export const AWAY_TABLE = sqliteTable("away", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	username: text("username").notNull(),
+	// YYYY-MM-DD
+	startDate: text("start_date").notNull(), // first day away
+	backDate: text("back_date").notNull(), // first day back
+	activity: text("activity").$type<AwayActivity>().notNull(),
+}),
+(table) => ({
+	guildBackIndex: index("away_guild_id_back_date_index").on(table.guildId, table.backDate),
+}));
+
+export type DbAway = typeof AWAY_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

@@ -5,6 +5,7 @@ import { incrementGuildStat } from "../db/db-scheduled-tasks.ts";
 import type { Handler } from "../types/handler.types.ts";
 import type { BaseInteraction, ButtonInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "../utils/admin.utils.ts";
+import { AwayUtils } from "../utils/away.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
 import { InteractionUtils } from "../utils/interaction.utils.ts";
@@ -39,7 +40,7 @@ export class ButtonHandler implements Handler {
 		}
 	}
 
-	// Buttons on calls, holds and ready checks. Their ids carry the thing they belong to, like `call-accept:12`.
+	// Buttons on calls, holds, ready checks and time away. Their ids carry the thing they belong to, like `call-accept:12`.
 	private async handleMessageButton() {
 		const [action, id] = this.inter.customId.split(":");
 		this.inter.respond = (message: InteractionReplyOptions | string, log = false) => InteractionUtils.respond(this.inter, false, message, log);
@@ -64,6 +65,25 @@ export class ButtonHandler implements Handler {
 			case ReadyCheckUtils.HERE_ID:
 			case ReadyCheckUtils.LEAVE_ID:
 				await ReadyCheckUtils.handleAnswer(this.inter as any);
+				return;
+			// Time away isn't part of the queues, so these don't count as activity
+			case AwayUtils.OPEN_ID:
+				await AwayUtils.openForm(this.inter);
+				return;
+			case AwayUtils.RETRY_ID:
+				await AwayUtils.reopenForm(this.inter);
+				return;
+			case AwayUtils.EDIT_ID:
+				await AwayUtils.editForm(this.inter, BigInt(id));
+				return;
+			case AwayUtils.CANCEL_ID:
+				await AwayUtils.cancel(this.inter, BigInt(id));
+				return;
+			case AwayUtils.MINE_ID:
+				await this.inter.respond({ ...AwayUtils.getMine(this.inter.guildId, this.inter.user.id), ephemeral: true });
+				return;
+			case AwayUtils.DAY_ID:
+				await AwayUtils.changeDay(this.inter, id);
 				return;
 			default:
 				return; // e.g. confirm and cancel, which are handled where they're sent

@@ -1,13 +1,18 @@
 import { SlashCommandBuilder } from "discord.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 
 import { db } from "../../db/db.ts";
 import {
+	ACCEPTED_CALL_TABLE,
 	ADMIN_TABLE,
 	ARCHIVED_MEMBER_TABLE,
 	BLACKLISTED_TABLE,
+	HOLD_REQUEST_TABLE,
+	HOLD_TABLE,
 	MEMBER_TABLE,
+	MISSED_TABLE,
 	PRIORITIZED_TABLE,
+	READY_CHECK_TABLE,
 	WHITELISTED_TABLE,
 } from "../../db/schema.ts";
 import { EveryoneCommand } from "../../types/command.types.ts";
@@ -53,6 +58,11 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 		db.transaction(() => {
 			db.delete(MEMBER_TABLE).where(eq(MEMBER_TABLE.userId, userId)).run();
 			db.delete(ARCHIVED_MEMBER_TABLE).where(eq(ARCHIVED_MEMBER_TABLE.userId, userId)).run();
+			db.delete(ACCEPTED_CALL_TABLE).where(eq(ACCEPTED_CALL_TABLE.userId, userId)).run();
+			db.delete(MISSED_TABLE).where(eq(MISSED_TABLE.userId, userId)).run();
+			db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.userId, userId)).run();
+			db.delete(HOLD_REQUEST_TABLE).where(eq(HOLD_REQUEST_TABLE.userId, userId)).run();
+			db.delete(HOLD_TABLE).where(or(eq(HOLD_TABLE.userId, userId), eq(HOLD_TABLE.coveredUserId, userId))).run();
 			db.delete(ADMIN_TABLE).where(and(eq(ADMIN_TABLE.subjectId, userId), eq(ADMIN_TABLE.isRole, false))).run();
 			db.delete(BLACKLISTED_TABLE).where(and(eq(BLACKLISTED_TABLE.subjectId, userId), eq(BLACKLISTED_TABLE.isRole, false))).run();
 			db.delete(WHITELISTED_TABLE).where(and(eq(WHITELISTED_TABLE.subjectId, userId), eq(WHITELISTED_TABLE.isRole, false))).run();

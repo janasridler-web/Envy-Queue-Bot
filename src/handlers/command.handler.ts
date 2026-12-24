@@ -6,6 +6,7 @@ import type { Handler } from "../types/handler.types.ts";
 import type { BaseInteraction, SlashInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "../utils/admin.utils.ts";
 import { InteractionUtils } from "../utils/interaction.utils.ts";
+import { ReadyCheckUtils } from "../utils/ready-check.utils.ts";
 import { Parser } from "../utils/message-utils/parser.ts";
 
 export class CommandHandler implements Handler {
@@ -34,6 +35,7 @@ export class CommandHandler implements Handler {
 			}
 
 			incrementGuildStat(this.inter.guildId, "commandsReceived");
+			ReadyCheckUtils.markActive(this.inter.store, this.inter.user.id);
 			await (command as any)[fullCommandName](this.inter);
 		}
 		else {

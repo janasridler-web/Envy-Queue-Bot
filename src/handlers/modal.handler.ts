@@ -1,5 +1,7 @@
 import type { InteractionReplyOptions } from "discord.js";
 
+import { CallNextModal } from "../modals/call-next.modal.ts";
+import { HoldRequestModal } from "../modals/hold-request.modal.ts";
 import { JoinModal } from "../modals/join.modal.ts";
 import type { Handler } from "../types/handler.types.ts";
 import type { BaseInteraction, ModalInteraction } from "../types/interaction.types.ts";
@@ -17,6 +19,12 @@ export class ModalHandler implements Handler {
 
 		if (this.inter.customId.startsWith(JoinModal.ID)) {
 			await JoinModal.handle(this.inter);
+		}
+		else if (this.inter.customId.startsWith(CallNextModal.ID)) {
+			await CallNextModal.handle(this.inter);
+		}
+		else if (this.inter.customId.startsWith(HoldRequestModal.ID)) {
+			await HoldRequestModal.handle(this.inter);
 		}
 	}
 }

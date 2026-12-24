@@ -57,7 +57,8 @@ export async function memberMention(store: Store, member: DbMember) {
 	let nameStr;
 	switch (memberDisplayType) {
 		case MemberDisplayType.Mention:
-			nameStr = userMention(member.userId);
+			// Discord sometimes shows a mention as a raw number, and the username still says who it is
+			nameStr = `${userMention(member.userId)} (${escapeMarkdown(jsMember.user.username)})`;
 			break;
 		case MemberDisplayType.Username:
 			nameStr = jsMember.user.username;
@@ -99,11 +100,13 @@ export function commandMention(commandName: string, subcommandName?: string) {
 }
 
 export function scheduleMention(schedule: DbSchedule) {
-	const command = upperFirst(schedule.command);
+	const command = schedule.subjectId
+		? `${schedule.command === "prioritize_add" ? "Prioritize" : "Un-prioritize"} ${mentionableMention(schedule)}${schedule.priorityOrder == null ? "" : ` (order ${schedule.priorityOrder})`}`
+		: `${upperFirst(schedule.command)}s`;
 	const humanReadableSchedule = bold(lowerFirst(cronstrue.toString(schedule.cron)));
 	const timezone = schedule.timezone ? `(${schedule.timezone})` : "";
 	const reason = schedule.reason ? ` - ${schedule.reason}` : "";
-	return `${command}s ${humanReadableSchedule} ${timezone}${reason}`.trimEnd() + ".";
+	return `${command} ${humanReadableSchedule} ${timezone}${reason}`.trimEnd() + ".";
 }
 
 export function timeMention(seconds: bigint) {

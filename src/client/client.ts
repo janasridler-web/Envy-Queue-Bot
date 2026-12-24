@@ -3,6 +3,7 @@ import { Client as DiscordClient, GatewayIntentBits, LimitedCollection, type Mes
 import { checkForMigration } from "../db/legacy-migration/migrate.ts";
 import { ClientListeners } from "../listeners/client.listeners.ts";
 import { ClientUtils } from "../utils/client.utils.ts";
+import { WaitlistUtils } from "../utils/waitlist.utils.ts";
 import { ScheduleUtils } from "../utils/schedule.utils.ts";
 
 export const CLIENT = new DiscordClient({
@@ -88,6 +89,10 @@ export namespace Client {
 
 			// Recover existing queue displays after startup
 			await ClientUtils.recoverQueueDisplays();
+
+			WaitlistUtils.start();
+
+			await ScheduleUtils.catchUpPriority();
 
 			ClientUtils.checkForOfflineVoiceChanges();
 

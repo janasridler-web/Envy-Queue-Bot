@@ -12,7 +12,7 @@ import {
 	roleMention,
 	type Snowflake,
 } from "discord.js";
-import { compact, isNil, uniq } from "lodash-es";
+import { chunk, compact, isNil, partition, uniq } from "lodash-es";
 
 import { BUTTONS } from "../buttons/buttons.loader.ts";
 import { JoinButton } from "../buttons/buttons/join.button.ts";
@@ -30,6 +30,10 @@ import { InteractionUtils } from "./interaction.utils.ts";
 import { map } from "./misc.utils.ts";
 import { commandMention, memberMention, membersMention, mentionablesMention, queueMention, scheduleMention, timeMention } from "./string.utils.ts";
 import { CallNextButton } from "../buttons/buttons/call-next.button.ts";
+import { HoldRequestButton } from "../buttons/buttons/hold-request.button.ts";
+import { HoldButton } from "../buttons/buttons/hold.button.ts";
+import { HoldUtils } from "./hold.utils.ts";
+import { LongQueueUtils } from "./long-queue.utils.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { CancelCallButton } from "../buttons/buttons/cancel-call.button.ts";
 
@@ -372,6 +376,15 @@ export namespace DisplayUtils {
 			}
 		}
 
+		members.forEach((member, index) => {
+			const hold = HoldUtils.getHold(store.guild.id, member.userId);
+			if (hold) {
+				memberDisplayLines[index] =
+					memberDisplayLines[index].trimEnd() +
+					` — 🛡️ holding for <@${hold.coveredUserId}>, ends <t:${hold.endsAt / 1000n}:R>\n`;
+			}
+		});
+
 		const title = queueMention(queue);
 		const description = buildDescription(store, queue);
 		const sizeStr = `size: ${memberDisplayLines.length}${queue.size ? ` / ${queue.size}` : ""}`;
@@ -443,7 +456,6 @@ export namespace DisplayUtils {
 
 	function buildDescription(store: Store, queue: DbQueue): string {
 		const parts: string[] = [];
-		const schedules = store.dbSchedules().filter(schedule => queue.id === schedule.queueId);
 
 		// Add header if present
 		if (queue.header) parts.push(`${queue.header}\n`);
@@ -506,9 +518,10 @@ export namespace DisplayUtils {
 			parts.push("- A message is required to join the queue.");
 		}
 
-		// Schedules
-		if (schedules.size) {
-			parts.push(schedules.sort().map(schedule => `- ${scheduleMention(schedule)}`).join("\n"));
+		// Display-only preference: never alter the registered schedules.
+		if (queue.scheduleDisplayToggle) {
+			const schedules = store.dbSchedules().filter(schedule => queue.id === schedule.queueId);
+			if (schedules.size) parts.push(schedules.sort().map(schedule => `- ${scheduleMention(schedule)}`).join("\n"));
 		}
 		const activeCall = CallNextUtils.getActiveCall(
 			store.guild.id,
@@ -520,8 +533,13 @@ export namespace DisplayUtils {
 				"\n**⏳ Awaiting Response**",
 				`Player: <@${activeCall.userId}>`,
 				`Called by: <@${activeCall.calledBy}>`,
-			`Deadline: <t:${Math.floor(activeCall.expiresAt / 1000)}:R>`
+				`Deadline: <t:${activeCall.expiresAt / 1000n}:R>`
 			);
+		}
+
+		// Extra note while the queue is long. Last, so it's right above the names.
+		if (LongQueueUtils.isLong(store, queue)) {
+			parts.push(`\n⚠️ ${bold("Long queue:")} ${queue.longQueueNote}`);
 		}
 		return parts.join("\n");
 	}
@@ -546,10 +564,15 @@ export namespace DisplayUtils {
 	// Admin buttons
 	if ([Scope.Admin, Scope.All].includes(queue.buttonsToggle)) {
 		buttons.push(BUTTONS.get(PullButton.ID));
+	}
 
-		if (activeCall) {
-			buttons.push(BUTTONS.get(CancelCallButton.ID));
-		}
+	if (activeCall) {
+		buttons.push(BUTTONS.get(CancelCallButton.ID));
+	}
+
+	if (buttons.some(button => button.customId === JoinButton.ID) && store.dbGuild().maxHolds) {
+		buttons.push(BUTTONS.get(HoldButton.ID));
+		buttons.push(BUTTONS.get(HoldRequestButton.ID));
 	}
 
 	return buttons.map(button => {
@@ -561,6 +584,10 @@ export namespace DisplayUtils {
 
 		return builder;
 	});
+	}
+
+	function isHoldButton(button: ButtonBuilder) {
+		return [HoldButton.ID, HoldRequestButton.ID].includes((button.data as { custom_id: string }).custom_id);
 	}
 
 	function buildButton(button: Button): ButtonBuilder {
@@ -577,7 +604,8 @@ export namespace DisplayUtils {
 		return {
 			embeds,
 			components: buttons?.length
-				? [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons).toJSON()]
+				// Hold buttons go on their own row, so the others don't move. Discord allows 5 per row.
+				? partition(buttons, button => !isHoldButton(button)).flatMap(group => chunk(group, 5)).map(row => new ActionRowBuilder<ButtonBuilder>().addComponents(row).toJSON())
 				: [],
 		};
 	}

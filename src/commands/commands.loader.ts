@@ -2,6 +2,7 @@ import { Collection } from "discord.js";
 
 import type { Command } from "../types/command.types.ts";
 import { AdminsCommand } from "./commands/admins.command.ts";
+import { AfkCommand } from "./commands/afk.command.ts";
 import { BlacklistCommand } from "./commands/blacklist.command.ts";
 import { ClearCommand } from "./commands/clear.command.ts";
 import { DeleteMyDataCommand } from "./commands/delete-my-data.command.ts";
@@ -21,10 +22,12 @@ import { ShowCommand } from "./commands/show.command.ts";
 import { ShuffleCommand } from "./commands/shuffle.command.ts";
 import { ToMeCommand } from "./commands/to-me.command.ts";
 import { VoiceCommand } from "./commands/voice.command.ts";
+import { WaitlistCommand } from "./commands/waitlist.command.ts";
 import { WhitelistCommand } from "./commands/whitelist.command.ts";
 
 export const COMMANDS = new Collection<string, Command>([
 	[AdminsCommand.ID, new AdminsCommand()],
+	[AfkCommand.ID, new AfkCommand()],
 	[BlacklistCommand.ID, new BlacklistCommand()],
 	[ClearCommand.ID, new ClearCommand()],
 	[DeleteMyDataCommand.ID, new DeleteMyDataCommand()],
@@ -45,5 +48,6 @@ export const COMMANDS = new Collection<string, Command>([
 	[ToMeCommand.ID, new ToMeCommand()],
 	[VoiceCommand.ID, new VoiceCommand()],
 	[VoiceCommand.ID, new VoiceCommand()],
+	[WaitlistCommand.ID, new WaitlistCommand()],
 	[WhitelistCommand.ID, new WhitelistCommand()],
 ]);

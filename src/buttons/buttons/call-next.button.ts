@@ -1,39 +1,28 @@
 import { ButtonStyle } from "discord.js";
 
-import { Store } from "../../db/store.ts";
+import { CallNextModal } from "../../modals/call-next.modal.ts";
 import { EveryoneButton } from "../../types/button.types.ts";
 import type { ButtonInteraction } from "../../types/interaction.types.ts";
 import { ButtonUtils } from "../../utils/button.utils.ts";
 import { CallNextUtils } from "../../utils/call-next.utils.ts";
 
 export class CallNextButton extends EveryoneButton {
-    static readonly ID = "call-next";
+	static readonly ID = "call-next";
+	deferResponse = false;
 
-    customId = CallNextButton.ID;
-    label = "Call Next";
-    style = ButtonStyle.Primary;
+	customId = CallNextButton.ID;
+	label = "Call Next";
+	style = ButtonStyle.Primary;
 
-    async handle(inter: ButtonInteraction) {
-        const { queue } = await ButtonUtils.getButtonContext(inter);
+	async handle(inter: ButtonInteraction) {
+		const { queue } = await ButtonUtils.getButtonContext(inter);
 
-        const store = new Store(inter.store.guild);
-        const channel = inter.channel;
+		const { problem } = CallNextUtils.findNext(inter.store, queue, inter.member);
+		if (problem) {
+			await inter.respond({ content: problem, ephemeral: true });
+			return;
+		}
 
-        const response = await CallNextUtils.callNext(
-            store,
-            queue,
-            inter.member.id,
-            async (content, userId) => {
-                return channel.send({
-                    content,
-                    allowedMentions: {
-                        parse: [],
-                        users: [userId],
-                    },
-                });
-            }
-        );
-
-        await inter.respond(response, false);
-    }
+		await inter.showModal(CallNextModal.getModal(queue));
+	}
 }

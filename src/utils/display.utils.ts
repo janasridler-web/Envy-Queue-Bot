@@ -316,15 +316,32 @@ export namespace DisplayUtils {
 	// ====================================================================
 
 	export async function createMembersDisplayLine(
-		store: Store,
-		members: DbMember[],
-		rightPadding = 0
-	): Promise<string[]> {
-		const mentions = await membersMention(store, members);
-		return mentions.map((mention, position) =>
-			formatMemberDisplayLine(mention, position + 1, rightPadding)
-		);
-	}
+	store: Store,
+	members: DbMember[],
+	rightPadding = 0
+): Promise<string[]> {
+	return Promise.all(
+		members.map(async (member, index) => {
+			let mention: string;
+
+			try {
+				mention = await memberMention(store, member);
+			}
+			catch (error) {
+				console.warn(
+					`Failed to resolve member ${member.userId}:`,
+					error
+				);
+			}
+
+			return formatMemberDisplayLine(
+				mention || `<@${member.userId}>`,
+				index + 1,
+				rightPadding
+			);
+		})
+	);
+}
 
 	export async function createMemberDisplayLine(
 		store: Store,

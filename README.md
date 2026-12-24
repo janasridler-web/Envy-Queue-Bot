@@ -36,6 +36,7 @@ Built with [Discord.js](https://discord.js.org/).
 ## Calls, ready checks and holds
 
 - **Call Next** asks the leader for the in-game channel, then pings the next player with **On my way** and **Can't make it** buttons. Either answer takes them off that queue. The channel is only shown to the player once they press **On my way**, and `/positions` shows it again for 30 minutes.
+- The player also gets the call by DM, and can answer there. `/call-dms off`, or the button on the DM, stops that for them. They're still pinged in the channel.
 - The leader sees the answer privately, with a **Put back** button in case the party falls through.
 - **Ready checks** ask people who haven't used the bot for a while if they're still waiting, and remove them if they don't answer. They're sent by DM, or in the queue's channel if the person blocks DMs. Off until set with `/waitlist set`, which can also give people several chances (`ready_check_attempts`).
 - **I am holding** lets a member keep their place without being called while they cover for another player. **I need hold** asks for the in-game channel, then asks the Discord channel for someone to do that. Only the person who answers sees which channel to go to, and they're put on hold if they're in a queue. Off until set with `/waitlist holds`, which also sets how many holds each person gets and how often.

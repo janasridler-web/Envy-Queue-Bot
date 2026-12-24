@@ -92,6 +92,10 @@ export class HelpCommand extends EveryoneCommand {
 						value: "Join queues",
 					},
 					{
+						name: commandMention("call-dms", "off"),
+						value: "Stop or start DMs when you're called",
+					},
+					{
 						name: commandMention("away", "add"),
 						value: "Tell the admins when you'll be away for a while",
 					},

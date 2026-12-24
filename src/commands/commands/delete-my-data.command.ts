@@ -8,6 +8,7 @@ import {
 	ARCHIVED_MEMBER_TABLE,
 	AWAY_TABLE,
 	BLACKLISTED_TABLE,
+	CALL_DM_OFF_TABLE,
 	HOLD_REQUEST_TABLE,
 	HOLD_TABLE,
 	MEMBER_TABLE,
@@ -60,6 +61,7 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 			db.delete(MEMBER_TABLE).where(eq(MEMBER_TABLE.userId, userId)).run();
 			db.delete(ARCHIVED_MEMBER_TABLE).where(eq(ARCHIVED_MEMBER_TABLE.userId, userId)).run();
 			db.delete(ACCEPTED_CALL_TABLE).where(eq(ACCEPTED_CALL_TABLE.userId, userId)).run();
+			db.delete(CALL_DM_OFF_TABLE).where(eq(CALL_DM_OFF_TABLE.userId, userId)).run();
 			db.delete(AWAY_TABLE).where(eq(AWAY_TABLE.userId, userId)).run();
 			db.delete(MISSED_TABLE).where(eq(MISSED_TABLE.userId, userId)).run();
 			db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.userId, userId)).run();

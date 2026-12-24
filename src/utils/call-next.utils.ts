@@ -2,7 +2,10 @@ import {
 	ActionRowBuilder,
 	bold,
 	ButtonBuilder,
+	type ButtonInteraction as DiscordButtonInteraction,
 	ButtonStyle,
+	channelMention,
+	type Guild,
 	type GuildMember,
 	type GuildTextBasedChannel,
 	type MessageCreateOptions,
@@ -13,7 +16,7 @@ import {
 import { and, eq, gt, lte } from "drizzle-orm";
 
 import { db } from "../db/db.ts";
-import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, type DbAcceptedCall, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
+import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, CALL_DM_OFF_TABLE, type DbAcceptedCall, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
 import { MemberRemovalReason, MissedType } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
@@ -22,6 +25,7 @@ import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { ReadyCheckUtils } from "./ready-check.utils.ts";
 import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queueMention } from "./string.utils.ts";
 
@@ -39,6 +43,7 @@ export namespace CallNextUtils {
 	export const ACCEPT_ID = "call-accept";
 	export const DECLINE_ID = "call-decline";
 	export const PUT_BACK_ID = "call-put-back";
+	export const DM_OFF_ID = "call-dm-off";
 
 	// Lets the result of a call be shown only to the leader. Lost on restart, then the channel is used instead.
 	const leaderInteractions = new Map<bigint, ModalInteraction>();
@@ -141,21 +146,92 @@ export namespace CallNextUtils {
 
 		DisplayUtils.requestDisplayUpdate({ store, queueId: queue.id });
 		await inter.respond(`Called ${userMention(call.userId)}. You'll see their answer here.`);
+		await sendCallDm(store, call);
+	}
+
+	// ====================================================================
+	//                             Calls by DM
+	// ====================================================================
+
+	export function areDmsOff(guildId: Snowflake, userId: Snowflake) {
+		return Boolean(db.select().from(CALL_DM_OFF_TABLE)
+			.where(and(eq(CALL_DM_OFF_TABLE.guildId, guildId), eq(CALL_DM_OFF_TABLE.userId, userId))).get());
+	}
+
+	export function setDms(store: Store, userId: Snowflake, on: boolean) {
+		if (on) {
+			db.delete(CALL_DM_OFF_TABLE)
+				.where(and(eq(CALL_DM_OFF_TABLE.guildId, store.guild.id), eq(CALL_DM_OFF_TABLE.userId, userId))).run();
+		}
+		else {
+			store.dbGuild(); // make sure the row exists
+			db.insert(CALL_DM_OFF_TABLE).values({ guildId: store.guild.id, userId }).onConflictDoNothing().run();
+		}
+	}
+
+	/** Sent as well as the ping in the channel, so it doesn't matter if it fails. */
+	async function sendCallDm(store: Store, call: DbActiveCall) {
+		if (areDmsOff(call.guildId, call.userId)) return;
+		try {
+			const jsMember = await store.jsMember(call.userId);
+			const message = await jsMember.send({
+				content:
+					`A spot is available in the ${bold(escapeMarkdown(call.queueName))} queue in ${channelMention(call.messageChannelId)}!\n\n` +
+					`Press ${bold("On my way")} to see which channel to go to. If you don't answer ${relative(call.expiresAt)}, you will be removed from this queue.\n\n` +
+					`Called by: ${userMention(call.calledBy)}`,
+				components: [buttonRow(
+					button(`${ACCEPT_ID}:${call.id}:${call.guildId}`, "On my way", ButtonStyle.Success),
+					button(`${DECLINE_ID}:${call.id}:${call.guildId}`, "Can't make it", ButtonStyle.Danger),
+					button(`${DM_OFF_ID}:${call.guildId}`, "Stop these DMs", ButtonStyle.Secondary),
+				)],
+			});
+			const updated = db.update(ACTIVE_CALL_TABLE)
+				.set({ dmMessageId: message.id })
+				.where(eq(ACTIVE_CALL_TABLE.id, call.id))
+				.returning().get();
+			// They may have answered in the channel while the DM was being sent
+			if (!updated) await message.delete().catch(() => null);
+		}
+		catch {
+			// They block DMs
+		}
+	}
+
+	/** Buttons pressed in a DM. Those don't come with a server, so it's part of the button's id. */
+	export async function handleDmButton(inter: DiscordButtonInteraction) {
+		const [action, ...ids] = inter.customId.split(":");
+		const guild = await ClientUtils.getGuild(ids.at(-1));
+		if (!guild) return;
+		const store = new Store(guild);
+
+		if (action === DM_OFF_ID) {
+			setDms(store, inter.user.id, false);
+			await inter.reply({
+				content: `You won't get DMs when you're called in ${bold(escapeMarkdown(guild.name))} any more. You'll still be pinged in the channel. To turn them back on, use \`/call-dms on\` there.`,
+				ephemeral: true,
+			});
+			return;
+		}
+		await answer(inter as any, BigInt(ids[0]), action === ACCEPT_ID, guild);
+		ReadyCheckUtils.markActive(store, inter.user.id);
 	}
 
 	// ====================================================================
 	//                          Answering a call
 	// ====================================================================
 
-	export async function answer(inter: ButtonInteraction, callId: bigint, accepted: boolean) {
-		const store = new Store(inter.guild);
+	export async function answer(inter: ButtonInteraction, callId: bigint, accepted: boolean, guild: Guild = inter.guild) {
+		const store = new Store(guild);
+		const isDm = !inter.guild;
+		// In a DM, the answer replaces the call
+		const reply = (content: string) => (isDm ? inter.update({ content, components: [] }) : inter.respond({ content, ephemeral: true }));
 		const pending = getById(store.guild.id, callId);
 		if (!pending) {
-			await inter.respond({ content: "This call is already finished.", ephemeral: true });
+			await reply("This call is already finished.");
 			return;
 		}
 		if (pending.userId !== inter.user.id) {
-			await inter.respond({ content: "This call isn't for you.", ephemeral: true });
+			await reply("This call isn't for you.");
 			return;
 		}
 
@@ -178,12 +254,11 @@ export namespace CallNextUtils {
 			}).returning().get().id;
 		}
 
-		await inter.respond({
-			content: accepted
-				? `Go to channel ${bold(escapeMarkdown(call.gameChannel))} for ${bold(escapeMarkdown(call.queueName))}. You're off this queue and the leader, ${userMention(call.calledBy)}, knows you're coming.\nNeed the channel again? Use \`/positions\`.`
-				: "No problem. You've been removed from this queue.",
-			ephemeral: true,
-		});
+		await reply(
+			accepted
+				? `Go to channel ${bold(escapeMarkdown(call.gameChannel))} for ${bold(escapeMarkdown(call.queueName))}. You're off this queue and the leader, ${userMention(call.calledBy)}, knows you're coming.\nNeed the channel again? Use \`/positions\`${isDm ? " in the server" : ""}.`
+				: "No problem. You've been removed from this queue."
+		);
 		if (acceptedId) acceptedInteractions.set(acceptedId, inter);
 
 		if (queue && member) {
@@ -195,6 +270,7 @@ export namespace CallNextUtils {
 			});
 		}
 		await deleteCallMessage(store, call);
+		if (!isDm) await deleteCallDm(store, call);
 		await tellLeader(store, call, accepted ? "accepted" : "declined", acceptedId);
 	}
 
@@ -219,12 +295,36 @@ export namespace CallNextUtils {
 					quiet: true,
 				});
 				await StatisticsUtils.recordMissed(store, MissedType.Call, call.userId, [queue], call.calledBy);
-				const jsMember = await store.jsMember(call.userId);
-				await jsMember?.send(`You didn't answer a call in time, so you were removed from the ${queueMention(queue)} queue in ${bold(escapeMarkdown(guild.name))}. You can join again any time.`).catch(() => null);
+				await tellMissed(store, call);
 			}
-			await deleteCallMessage(store, call);
+			else {
+				await deleteCallMessage(store, call);
+			}
+			await deleteCallDm(store, call);
 			await tellLeader(store, call, "missed");
 		}
+	}
+
+	/** By DM, or by changing the ping in the channel for people who don't get DMs. */
+	async function tellMissed(store: Store, call: DbActiveCall) {
+		const text = `You didn't answer a call in time, so you were removed from the ${bold(escapeMarkdown(call.queueName))} queue`;
+		if (!areDmsOff(call.guildId, call.userId)) {
+			try {
+				const jsMember = await store.jsMember(call.userId);
+				await jsMember.send(`${text} in ${bold(escapeMarkdown(store.guild.name))}. You can join again any time.`);
+				await deleteCallMessage(store, call);
+				return;
+			}
+			catch {
+				// They block DMs
+			}
+		}
+		const channel = await store.jsChannel(call.messageChannelId) as GuildTextBasedChannel;
+		await channel?.messages.edit(call.messageId, {
+			content: `${userMention(call.userId)} ${text}. You can join again any time.`,
+			components: [],
+			allowedMentions: { parse: [] },
+		}).catch(() => null);
 	}
 
 	/** After a restart nobody could have pressed anything, so give open calls their full time again. */
@@ -254,6 +354,7 @@ export namespace CallNextUtils {
 				const freshStore = new Store(store.guild);
 				DisplayUtils.requestDisplayUpdate({ store: freshStore, queueId });
 				await deleteCallMessage(freshStore, call);
+				await deleteCallDm(freshStore, call);
 				await tellLeader(freshStore, call, "gone");
 			}
 			catch (error) {
@@ -285,6 +386,7 @@ export namespace CallNextUtils {
 			components: [],
 			allowedMentions: { parse: [] },
 		}).catch(() => null);
+		await deleteCallDm(store, call);
 
 		return "The active call has been cancelled.";
 	}
@@ -333,7 +435,7 @@ export namespace CallNextUtils {
 		await MemberUtils.modifyMemberRoles(store, accepted.userId, queue.roleInQueueId, "add");
 	}
 
-	/** Swaps their "Go to channel" message. Discord allows that for 15 minutes, and not after a restart. Then they get a DM. */
+	/** Swaps their "Go to channel" message. Discord allows that for 15 minutes, and not after a restart. Then it's a new message. */
 	async function tellPutBack(store: Store, queue: DbQueue, accepted: DbAcceptedCall) {
 		const position = [...store.dbMembers().filter(member => member.queueId === queue.id).values()]
 			.findIndex(member => member.userId === accepted.userId) + 1;
@@ -348,8 +450,19 @@ export namespace CallNextUtils {
 			await (inter as any).editReply({ content, components: [] });
 		}
 		catch {
-			const jsMember = await store.jsMember(accepted.userId);
-			await jsMember?.send(content).catch(() => null);
+			try {
+				if (areDmsOff(accepted.guildId, accepted.userId)) throw new Error("They don't want DMs");
+				const jsMember = await store.jsMember(accepted.userId);
+				await jsMember.send(content);
+			}
+			catch {
+				const channelId = store.dbDisplays().find(display => display.queueId === queue.id)?.displayChannelId;
+				const channel = channelId && await store.jsChannel(channelId) as GuildTextBasedChannel;
+				await channel?.send({
+					content: `${userMention(accepted.userId)} ${content}`,
+					allowedMentions: { parse: [], users: [accepted.userId] },
+				}).catch(() => null);
+			}
 		}
 	}
 
@@ -419,6 +532,13 @@ export namespace CallNextUtils {
 		if (!call.messageId) return;
 		const channel = await store.jsChannel(call.messageChannelId) as GuildTextBasedChannel;
 		await channel?.messages.delete(call.messageId).catch(() => null);
+	}
+
+	async function deleteCallDm(store: Store, call: DbActiveCall) {
+		if (!call.dmMessageId) return;
+		const jsMember = await store.jsMember(call.userId);
+		const dm = await jsMember?.createDM().catch(() => null);
+		await dm?.messages.delete(call.dmMessageId).catch(() => null);
 	}
 
 	function relative(ms: bigint) {

@@ -295,6 +295,7 @@ export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
 	gameChannel: text("game_channel").notNull(),
 	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
 	messageId: text("message_id").$type<Snowflake>(),
+	dmMessageId: text("dm_message_id").$type<Snowflake>(),
 	expiresAt: integer("expires_at").$type<bigint>().notNull(),
 }),
 (table) => ({
@@ -302,6 +303,18 @@ export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
 }));
 
 export type DbActiveCall = typeof ACTIVE_CALL_TABLE.$inferSelect;
+
+
+// People who only want to be called in the channel, not by DM
+export const CALL_DM_OFF_TABLE = sqliteTable("call_dm_off", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.userId),
+}));
 
 
 // A player who said they're on the way. Kept for a while for "Put back" and /positions.

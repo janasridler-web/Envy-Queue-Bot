@@ -136,7 +136,7 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE]) db.delete(table).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
 	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
 	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
@@ -516,4 +516,41 @@ test("the time away form lives in its own channel", async () => {
 	const real = checks.permissionsFor; checks.permissionsFor = () => ({ has: () => false });
 	assert.match((await slash("1", "away-admin", "channel", { channel: checks })).text(), /can't post/); checks.permissionsFor = real;
 	process.env.DEFAULT_SCHEDULE_TIMEZONE = "asia/singapore"; assert.equal(AwayDateUtils.today(), "2026-12-25"); delete process.env.DEFAULT_SCHEDULE_TIMEZONE;
+});
+
+test("calls are also sent by DM and can be answered there, unless someone turns that off", async () => {
+	const inDm = (u: string, id: string) => handle(interaction(u, "isButton", { customId: id, guild: null, guildId: null, member: null, message: {} }));
+	const dmTexts = (u: string) => [...dm(u).msgs.values()].map(m => m.content).join("|");
+	await join("10"); await join("11"); await join("12"); await join("13");
+
+	// answered in the DM
+	await call("20", 1, "ch-9"); let ask = find(dm("10"), "call-accept"); assert.ok(find(main, "call-accept")); assert.doesNotMatch(dmTexts("10"), /ch.{0,2}-9/);
+	assert.match(ask.content, /Duskmanders.*<#51>/);
+	const yes = await inDm("10", ask.customId); assert.equal(yes.updated, true); assert.match(yes.text(), /Go to channel \*\*ch\\-9\*\*/); assert.deepEqual(yes.out[0].components, []);
+	assert.deepEqual(waiting(1), ["11", "12", "13"]); assert.equal(find(main, "call-accept"), undefined); assert.match(privates.at(-1).content, /on the way/);
+	assert.match((await inDm("10", ask.customId)).text(), /already finished/);
+	const back = find(privates, "call-put-back"); await press("20", back.customId, back); assert.match(yes.text(), /put back/); assert.deepEqual(waiting(1), ["10", "11", "12", "13"]);
+	dm("10").msgs.clear();
+
+	// answered in the channel, then cancelled, then left: the DM goes away each time
+	await call("20"); ask = find(main, "call-decline"); await press("10", ask.customId, ask); assert.equal(dm("10").msgs.size, 0);
+	await call("20"); assert.equal(dm("11").msgs.size, 1); await redraw(); await onBoard("20", "cancel-call"); assert.equal(dm("11").msgs.size, 0);
+	await call("20"); await onBoard("11", "leave"); assert.equal(dm("11").msgs.size, 0);
+
+	// missed with DMs on: the call is swapped for the result
+	await call("20"); await minutes(5); assert.equal(dm("12").msgs.size, 1); assert.match(dmTexts("12"), /didn't answer a call in time/); assert.equal([...main.msgs.values()].filter(m => m.content).length, 0 + [...main.msgs.values()].filter(m => /Cancelled/.test(m.content)).length);
+
+	// turned off from the DM, without affecting the call
+	await call("20"); const off = await inDm("13", find(dm("13"), "call-dm-off").customId); assert.match(off.text(), /won't get DMs.*Envy.*\/call-dms on/); assert.ok(CallNextUtils.getActiveCall(G, 1n));
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask); assert.equal(dm("13").msgs.size, 0);
+	await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 0); assert.ok(find(main, "call-accept"));
+	await minutes(5); assert.equal(dm("13").msgs.size, 0, "no DM about missing it either"); assert.ok([...main.msgs.values()].some(m => /^<@13> You didn't answer a call in time/.test(m.content) && !m.components.length));
+	assert.match((await slash("13", "call-dms", "on")).text(), /You'll get a DM/); await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 1);
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask);
+	assert.match((await slash("13", "call-dms", "off")).text(), /still be pinged/); await slash("13", "call-dms", "off");
+	await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 0);
+
+	// blocked DMs don't stop the call
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask); state.dmsBlocked = true; await join("14"); await call("20"); assert.ok(find(main, "call-accept")); await minutes(5);
+	assert.ok([...main.msgs.values()].some(m => /^<@14> You didn't answer/.test(m.content)));
 });

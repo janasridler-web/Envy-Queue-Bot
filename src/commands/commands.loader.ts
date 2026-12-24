@@ -6,6 +6,7 @@ import { AfkCommand } from "./commands/afk.command.ts";
 import { AwayCommand } from "./commands/away.command.ts";
 import { AwayAdminCommand } from "./commands/away-admin.command.ts";
 import { BlacklistCommand } from "./commands/blacklist.command.ts";
+import { CallDmsCommand } from "./commands/call-dms.command.ts";
 import { ClearCommand } from "./commands/clear.command.ts";
 import { DeleteMyDataCommand } from "./commands/delete-my-data.command.ts";
 import { DisplaysCommand } from "./commands/displays.command.ts";
@@ -33,6 +34,7 @@ export const COMMANDS = new Collection<string, Command>([
 	[AwayCommand.ID, new AwayCommand()],
 	[AwayAdminCommand.ID, new AwayAdminCommand()],
 	[BlacklistCommand.ID, new BlacklistCommand()],
+	[CallDmsCommand.ID, new CallDmsCommand()],
 	[ClearCommand.ID, new ClearCommand()],
 	[DeleteMyDataCommand.ID, new DeleteMyDataCommand()],
 	[DisplaysCommand.ID, new DisplaysCommand()],

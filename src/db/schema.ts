@@ -93,6 +93,9 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	longQueueSize: integer("long_queue_size").$type<bigint>(),
 	longQueueWaitMinutes: integer("long_queue_wait_minutes").$type<bigint>(),
 	longQueueNote: text("long_queue_note"),
+
+	// Pinged when someone presses "I need hold". null = nobody.
+	holdRoleId: text("hold_role_id").$type<Snowflake>(),
 }),
 (table) => ({
 	unq: unique().on(table.name, table.guildId),

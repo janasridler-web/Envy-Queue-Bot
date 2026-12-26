@@ -4,6 +4,7 @@ import {
 	type GuildTextBasedChannel,
 	type InteractionReplyOptions,
 	PermissionFlagsBits,
+	roleMention,
 	SlashCommandBuilder,
 	userMention,
 } from "discord.js";
@@ -14,7 +15,7 @@ import { db } from "../../db/db.ts";
 import { type DbQueue, GUILD_TABLE } from "../../db/schema.ts";
 import { UserOption } from "../../options/base-option.ts";
 import { QueuesOption } from "../../options/options/queues.option.ts";
-import { WaitlistChannelOption, WaitlistNumberOption, WaitlistTextOption } from "../../options/options/waitlist.options.ts";
+import { WaitlistChannelOption, WaitlistNumberOption, WaitlistRoleOption, WaitlistTextOption } from "../../options/options/waitlist.options.ts";
 import { AdminCommand } from "../../types/command.types.ts";
 import type { SlashInteraction } from "../../types/interaction.types.ts";
 import { DisplayUtils } from "../../utils/display.utils.ts";
@@ -32,6 +33,7 @@ export class WaitlistCommand extends AdminCommand {
 	waitlist_set = WaitlistCommand.waitlist_set;
 	waitlist_check_channel = WaitlistCommand.waitlist_check_channel;
 	waitlist_holds = WaitlistCommand.waitlist_holds;
+	waitlist_hold_role = WaitlistCommand.waitlist_hold_role;
 	waitlist_hold_history = WaitlistCommand.waitlist_hold_history;
 	waitlist_end_hold = WaitlistCommand.waitlist_end_hold;
 
@@ -54,6 +56,11 @@ export class WaitlistCommand extends AdminCommand {
 		.addSubcommand(subcommand => {
 			subcommand.setName("holds").setDescription("Change how holds work in every queue");
 			Object.values(WaitlistCommand.HOLDS_OPTIONS).forEach(option => option.addToCommand(subcommand));
+			return subcommand;
+		})
+		.addSubcommand(subcommand => {
+			subcommand.setName("hold-role").setDescription("Choose a role to ping when someone presses I need hold in a queue");
+			Object.values(WaitlistCommand.HOLD_ROLE_OPTIONS).forEach(option => option.addToCommand(subcommand));
 			return subcommand;
 		})
 		.addSubcommand(subcommand => subcommand
@@ -83,6 +90,7 @@ export class WaitlistCommand extends AdminCommand {
 				queue.longQueueWaitMinutes && `longest wait over ${DurationUtils.format(queue.longQueueWaitMinutes)}`,
 			]);
 			if (limits.length) parts.push(`long queue note when ${limits.join(" or ")}`);
+			if (queue.holdRoleId) parts.push(`I need hold pings ${roleMention(queue.holdRoleId)}`);
 			return `- ${queueMention(queue)}: ${parts.join(", ")}`;
 		});
 		lines.push(maxHolds
@@ -221,6 +229,36 @@ export class WaitlistCommand extends AdminCommand {
 		await inter.respond(guild.maxHolds
 			? `Holds last ${guild.holdMinutes} minutes, and each person gets ${guild.maxHolds} every ${DurationUtils.format(guild.holdIntervalMinutes)}.`
 			: "Holds are off.", true);
+	}
+
+	// ====================================================================
+	//                          /waitlist hold-role
+	// ====================================================================
+
+	static readonly HOLD_ROLE_OPTIONS = {
+		queues: new QueuesOption({ required: true, description: "Queue(s) to change" }),
+		role: new WaitlistRoleOption({ description: "Leave blank to stop pinging a role" }),
+	};
+
+	static async waitlist_hold_role(inter: SlashInteraction) {
+		const queues = await WaitlistCommand.HOLD_ROLE_OPTIONS.queues.get(inter);
+		const role = WaitlistCommand.HOLD_ROLE_OPTIONS.role.get(inter);
+		if (role?.id === inter.guild.id) {
+			await inter.respond("I won't ping everyone for a hold. Choose another role. Nothing was changed.");
+			return;
+		}
+		const { updatedQueues } = await QueueUtils.updateQueues(inter.store, queues, { holdRoleId: role?.id ?? null });
+		if (!role) {
+			await inter.respond(`I need hold won't ping a role in ${queuesMention(updatedQueues)}.`, true);
+			return;
+		}
+
+		// Discord shows the mention but notifies nobody unless one of these is true
+		const me = await inter.guild.members.fetchMe();
+		const canPing = role.mentionable || (inter.channel as GuildTextBasedChannel).permissionsFor(me)?.has(PermissionFlagsBits.MentionEveryone);
+		await inter.respond(`I need hold now pings ${roleMention(role.id)} in ${queuesMention(updatedQueues)}.` + (canPing
+			? ""
+			: `\n${bold("The ping won't notify anyone yet.")} In Server Settings > Roles, turn on "Allow anyone to @mention this role" for it, or give me the "Mention @everyone, @here, and All Roles" permission.`), true);
 	}
 
 	// ====================================================================

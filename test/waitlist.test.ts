@@ -44,14 +44,14 @@ const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 const json = (value: any) => JSON.parse(JSON.stringify(value));
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 let nextId = 5000;
-const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>() };
+const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false };
 const privates: any[] = [];
 
 function makeChannel(id: string) {
 	const msgs = new Map<string, any>();
 	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
 	const channel: any = {
-		id, msgs, guild: null, permissionsFor: () => ({ has: () => true }),
+		id, msgs, guild: null, permissionsFor: () => ({ has: () => !state.cannotPing }),
 		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
 		messages: {
 			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
@@ -85,7 +85,7 @@ const guild: any = {
 	id: G, name: "Envy",
 	channels: { cache: new Map(Object.entries(channels)), fetch: async (id: string) => channels[id] ?? null },
 	members: { fetch: async (u: string) => member(u), fetchMe: async () => member("0") },
-	roles: { fetch: async () => null },
+	roles: { fetch: async (id: string) => state.roles.has(id) ? { id } : null },
 };
 main.guild = guild;
 (CLIENT.guilds as any).fetch = async () => guild;
@@ -123,7 +123,7 @@ const onBoard = (u: string, id: string, queueId = 1) => press(u, id, { id: displ
 const call = (u: string, queueId = 1, channel = "ch-20") => handle(interaction(u, "isModalSubmit", { customId: `call-next:${queueId}`, fields: { getTextInputValue: () => channel } }));
 const slash = (u: string, commandName: string, sub: string, opts: any = {}) => {
 	const g = (k: string) => opts[k] ?? null;
-	return handle(interaction(u, "isChatInputCommand", { commandName, options: { _subcommand: sub, getString: g, getInteger: g, getUser: g, getBoolean: g, getChannel: g } }));
+	return handle(interaction(u, "isChatInputCommand", { commandName, options: { _subcommand: sub, getString: g, getInteger: g, getUser: g, getBoolean: g, getChannel: g, getRole: g } }));
 };
 const find = (where: any, id: string) => {
 	for (const m of [...(where?.msgs?.values() ?? where)].reverse()) {
@@ -137,9 +137,9 @@ const redraw = () => settle(1700); // displays are updated at most every 1.5 sec
 
 test.beforeEach(async () => {
 	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE]) db.delete(table).run();
-	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
 	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
-	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
+	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false;
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
 	await redraw();
@@ -390,6 +390,35 @@ test("the hold limit covers an interval that admins choose", async () => {
 	await slash("1", "waitlist", "holds", { interval: "3d" }); assert.match((await onBoard("10", "hold")).text(), /last 3 days/);
 });
 
+test("I need hold can ping a different role for each queue", async () => {
+	const needHold = async (u: string, queueId = 1) => {
+		await handle(interaction(u, "isModalSubmit", { customId: `hold-request:${queueId}`, fields: { getTextInputValue: () => "ch-7" } }));
+		return find(main, "hold-answer");
+	};
+	const roleOf = (queueId: number) => new Store(guild).dbQueues().get(BigInt(queueId)).holdRoleId;
+	const setRole = async (queues: string, role?: any, u = "1") => (await slash(u, "waitlist", "hold-role", { queues, role })).text();
+	await slash("1", "waitlist", "holds", { max_holds: 1 });
+	await setRole("1", { id: "70", mentionable: true }, "30"); assert.equal(roleOf(1), null, "admins only");
+	assert.match(await setRole("1", { id: G, mentionable: true }), /won't ping everyone/); assert.equal(roleOf(1), null);
+
+	state.roles.add("70").add("71");
+	assert.doesNotMatch(await setRole("1", { id: "70", mentionable: true }), /won't notify/);
+	assert.equal(roleOf(2), null, "other queues are left alone");
+	state.cannotPing = true;
+	assert.match(await setRole("2", { id: "71", mentionable: false }), /<@&71>.*Echopus[^]*won't notify anyone yet/);
+	state.cannotPing = false;
+	assert.match((await slash("1", "waitlist", "get")).text(), /Duskmanders.*<@&70>\n.*Echopus.*<@&71>/);
+
+	let ask = await needHold("30");
+	assert.match(ask.content, /^<@&70> <@30> needs someone.*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: ["70"] });
+	ask = await needHold("31", 2);
+	assert.match(ask.content, /^<@&71> <@31> needs someone.*Echopus/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: ["71"] });
+
+	state.roles.delete("70"); ask = await needHold("32"); // the role was deleted
+	assert.match(ask.content, /^<@32> needs someone/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: [] });
+	await setRole("2"); ask = await needHold("33", 2); assert.match(ask.content, /^<@33> needs someone/); assert.equal(roleOf(1), "70");
+});
+
 test("I need hold: a queued helper is put on hold, others just help", async () => {
 	await join("10"); await join("11"); await redraw();
 	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull"]]);
@@ -400,7 +429,7 @@ test("I need hold: a queued helper is put on hold, others just help", async () =
 	assert.match(JSON.stringify((await onBoard("30", "hold-request")).modal), /Which channel are you in/);
 	assert.match((await needHold("30", "  ")).text(), /Add the channel/); assert.equal(find(main, "hold-answer"), undefined);
 	await needHold("30"); let ask = find(main, "hold-answer");
-	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [] });
+	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: [] });
 	assert.match((await onBoard("30", "hold-request")).text(), /already asked/);
 	assert.match((await press("30", ask.customId, ask)).text(), /can't hold for yourself/);
 	assert.doesNotMatch(JSON.stringify([...main.msgs.values()]), /ch.{0,4}7"|ch-7/, "the channel isn't public"); assert.match((await needHold("30")).text(), /already asked/);

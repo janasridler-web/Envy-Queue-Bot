@@ -2,6 +2,7 @@ import { type DiscordAPIError, Guild, type GuildBasedChannel, type GuildMember, 
 import { and, eq, isNull, or } from "drizzle-orm";
 import { compact, isNil, omitBy } from "lodash-es";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
+import { HoldUtils } from "../utils/hold.utils.ts";
 
 import { type GuildStat, MemberRemovalReason, type Scope } from "../types/db.types.ts";
 import type { AnyInteraction, ButtonInteraction, SlashInteraction } from "../types/interaction.types.ts";
@@ -554,6 +555,7 @@ export class Store {
 		if (deletedMember) {
 			this.insertArchivedMember({ ...deletedMember, reason });
 			CallNextUtils.cancelCall(this, deletedMember.queueId, deletedMember.id);
+			HoldUtils.endHoldIfNotInQueue(this, deletedMember.userId);
 		}
 
 		return deletedMember;
@@ -578,6 +580,7 @@ export class Store {
     			this.insertArchivedMember({ ...deletedMember, reason });
 
     			CallNextUtils.cancelCall(this, deletedMember.queueId, deletedMember.id);
+    			HoldUtils.endHoldIfNotInQueue(this, deletedMember.userId);
 			});
 		});
 		return deletedMembers;

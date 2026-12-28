@@ -315,18 +315,33 @@ export namespace HoldUtils {
 			eq(HOLD_TABLE.userId, userId),
 			eq(HOLD_TABLE.active, true)
 		)).returning().all();
-		if (ended.length) updateDisplays(store, userId);
+		if (ended.length) {
+			restartActivityTimer(store.guild.id, userId);
+			updateDisplays(store, userId);
+		}
 		return ended.length > 0;
 	}
 
-	/** Called on a timer. A hold that runs out makes the person due for a ready check, to confirm they're back. */
+	/** Someone who isn't in a queue any more has no place to keep. Without this, the hold would still be there when they join again. */
+	export function endHoldIfNotInQueue(store: Store, userId: Snowflake) {
+		if (getHold(store.guild.id, userId) && !isInQueue(store, userId)) endHold(store, userId);
+	}
+
+	/** They were busy covering for someone, so that time doesn't count as being inactive. */
+	function restartActivityTimer(guildId: Snowflake, userId: Snowflake) {
+		db.update(MEMBER_TABLE).set({ confirmedTime: BigInt(Date.now()) })
+			.where(and(eq(MEMBER_TABLE.guildId, guildId), eq(MEMBER_TABLE.userId, userId))).run();
+	}
+
+	/** Called on a timer. Also ends holds of people who are no longer in a queue, for example because it was deleted. */
 	export async function expireHolds() {
-		const expired = db.select().from(HOLD_TABLE)
-			.where(and(eq(HOLD_TABLE.active, true), lte(HOLD_TABLE.endsAt, BigInt(Date.now())))).all();
+		const now = BigInt(Date.now());
+		const expired = db.select().from(HOLD_TABLE).where(eq(HOLD_TABLE.active, true)).all()
+			.filter(hold => hold.endsAt <= now || !db.select().from(MEMBER_TABLE)
+				.where(and(eq(MEMBER_TABLE.guildId, hold.guildId), eq(MEMBER_TABLE.userId, hold.userId))).get());
 		for (const hold of expired) {
 			db.update(HOLD_TABLE).set({ active: false }).where(eq(HOLD_TABLE.id, hold.id)).run();
-			db.update(MEMBER_TABLE).set({ confirmedTime: 0n })
-				.where(and(eq(MEMBER_TABLE.guildId, hold.guildId), eq(MEMBER_TABLE.userId, hold.userId))).run();
+			restartActivityTimer(hold.guildId, hold.userId);
 			const guild = await ClientUtils.getGuild(hold.guildId);
 			if (guild) updateDisplays(new Store(guild), hold.userId);
 		}
@@ -348,7 +363,8 @@ export namespace HoldUtils {
 
 	function describe(coveredUserId: Snowflake, endsAt: bigint, gameChannel?: string) {
 		return {
-			content: `You're holding for ${userMention(coveredUserId)}. It ends ${bold(`<t:${endsAt / 1000n}:R>`)}.${gameChannel ? ` Channel: ${bold(escapeMarkdown(gameChannel))}.` : ""}`,
+			content: `You're holding for ${userMention(coveredUserId)}. It ends ${bold(`<t:${endsAt / 1000n}:R>`)}.${gameChannel ? ` Channel: ${bold(escapeMarkdown(gameChannel))}.` : ""}\n` +
+				`Done early? Press ${bold("I'm free now")}. If you lose this message, press ${bold("I am holding")} on the queue to get it back.`,
 			components: [
 				new ActionRowBuilder<ButtonBuilder>().addComponents(
 					new ButtonBuilder().setCustomId(END_ID).setLabel("I'm free now").setStyle(ButtonStyle.Success)

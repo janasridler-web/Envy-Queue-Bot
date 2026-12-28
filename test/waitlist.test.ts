@@ -40,6 +40,7 @@ const { DurationUtils } = await import("../src/utils/duration.utils.ts");
 const { AwayDateUtils } = await import("../src/utils/away-date.utils.ts");
 const { WaitlistUtils } = await import("../src/utils/waitlist.utils.ts");
 const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
+const { HoldUtils } = await import("../src/utils/hold.utils.ts");
 
 const json = (value: any) => JSON.parse(JSON.stringify(value));
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
@@ -253,7 +254,7 @@ test("ready checks by DM: one for all queues, answered, ignored and blocked", as
 	await minutes(10); assert.deepEqual(waiting(1), ["10"]);
 });
 
-test("holds: skipped but keep their place, limited, and followed by a ready check", async () => {
+test("holds: skipped but keep their place, limited, and not treated as inactive afterwards", async () => {
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 600n }).run();
 	assert.match((await slash("1", "waitlist", "holds", { max_holds: 2 })).text(), /2 every 24h/);
 	await join("10"); await join("11"); await redraw();
@@ -269,9 +270,25 @@ test("holds: skipped but keep their place, limited, and followed by a ready chec
 	await redraw(); assert.equal(boardButtons(1).length, 2); // Cancel Call joins the first row, the hold buttons stay put
 	const ping = find(main, "call-accept"); await press("11", ping.customId, ping);
 	assert.match((await onBoard("20", "call-next")).text(), /holding for someone/);
-	await minutes(30); assert.ok(find(dm("10"), "ready-here"));
+	assert.match((await onBoard("10", "hold")).text(), /press \*\*I am holding\*\* on the queue to get it back/);
+	// covering for someone doesn't count as being inactive
+	await minutes(30); await redraw(); assert.doesNotMatch(boardText(1), /holding for/); assert.equal(find(dm("10"), "ready-here"), undefined);
+	await minutes(599); assert.equal(find(dm("10"), "ready-here"), undefined); await minutes(2); assert.ok(find(dm("10"), "ready-here"));
 	await cover("10", "40"); await press("10", "hold-end"); assert.match((await onBoard("10", "hold")).text(), /used all 2/);
 	assert.match((await slash("1", "waitlist", "hold-history")).text(), /<@10>: 2/);
+});
+
+test("a hold ends when the person leaves their last queue", async () => {
+	await slash("1", "waitlist", "holds", { max_holds: 5 });
+	const cover = (u: string, who: string) => handle(interaction(u, "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member(who).user } }));
+	await join("10"); await join("10", 2); await cover("10", "40");
+	await onBoard("10", "leave"); assert.ok(HoldUtils.getHold(G, "10"), "still in another queue");
+	await onBoard("10", "leave", 2); assert.equal(HoldUtils.getHold(G, "10"), undefined);
+	await join("10"); await redraw(); assert.doesNotMatch(boardText(1), /holding for/);
+	await call("20"); assert.equal(CallNextUtils.getActiveCall(G, 1n).userId, "10", "can be called again");
+	await join("11"); await cover("11", "40"); // the person they covered isn't stuck either
+	assert.ok(HoldUtils.getHold(G, "11"));
+	db.delete(schema.MEMBER_TABLE).run(); await minutes(1); assert.equal(HoldUtils.getHold(G, "11"), undefined, "the queue was deleted");
 });
 
 test("long queue note shows only while the queue is long", async () => {

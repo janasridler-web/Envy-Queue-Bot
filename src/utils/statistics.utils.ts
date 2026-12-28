@@ -1,8 +1,8 @@
 import { bold, type Snowflake, userMention } from "discord.js";
-import { and, count, desc, eq, gt, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, max, sql } from "drizzle-orm";
 
 import { db } from "../db/db.ts";
-import { type DbQueue, MISSED_TABLE } from "../db/schema.ts";
+import { ARCHIVED_MEMBER_TABLE, type DbQueue, MISSED_TABLE } from "../db/schema.ts";
 import type { Store } from "../db/store.ts";
 import { MissedType } from "../types/db.types.ts";
 import { LoggingUtils } from "./message-utils/logging.utils.ts";
@@ -15,6 +15,11 @@ export namespace StatisticsUtils {
 	export async function recordMissed(store: Store, type: MissedType, userId: Snowflake, queues: DbQueue[], calledBy?: Snowflake) {
 		const queueNames = queues.map(queue => queue.name).join(", ");
 		db.insert(MISSED_TABLE).values({ guildId: store.guild.id, userId, type, queueNames, calledBy, time: BigInt(Date.now()) }).run();
+		db.update(ARCHIVED_MEMBER_TABLE).set({ missed: type }).where(and(
+			eq(ARCHIVED_MEMBER_TABLE.guildId, store.guild.id),
+			eq(ARCHIVED_MEMBER_TABLE.userId, userId),
+			inArray(ARCHIVED_MEMBER_TABLE.queueId, queues.map(queue => queue.id))
+		)).run();
 
 		const names = bold(escapeMarkdown(queueNames));
 		await LoggingUtils.log(store, true, type === MissedType.Call

@@ -56,6 +56,24 @@ A form for people who'll be away for a while. It's separate from the queues, and
 
 After updating, run `npx drizzle-kit migrate` before starting the bot. The Docker image does this by itself.
 
+## Admin website
+
+An optional website for admins to see and control every queue in one place: calls, moving, removing and restoring people, settings, and a change log. It runs inside the bot, and is off unless both of these are in `.env`:
+
+```
+WEBSITE_URL=http://localhost:3000
+DISCORD_CLIENT_SECRET=your client secret
+```
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), open the bot's **OAuth2** page.
+2. Under **Redirects**, add the address of the website followed by `/auth/callback`, like `http://localhost:3000/auth/callback`.
+3. Copy the **Client Secret** into `.env`. Treat it like the bot's token.
+
+- Only people with the **Administrator** permission or added with `/admins add` can use it. That's checked again before every change.
+- With `localhost`, only the computer the bot runs on can open it. Anywhere else, the address has to start with `https://`. The port comes from `PORT` if the host sets it.
+- Calls made on the website are answered there, under "On their way" and in the change log.
+- People the bot removed for not answering can be restored to their old spot for 24 hours.
+
 ## Commands for admins
 
 Restricted to users with the **Administrator** permission and users added via `/admins add`.

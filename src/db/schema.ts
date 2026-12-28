@@ -275,6 +275,8 @@ export const ARCHIVED_MEMBER_TABLE = sqliteTable("archived_member", ({
 	joinTime: integer("join_time").$type<bigint>().notNull().$defaultFn(() => BigInt(Date.now())),
 	archivedTime: integer("archived_time").$type<bigint>().notNull().$defaultFn(() => BigInt(Date.now())),
 	reason: text("reason").$type<MemberRemovalReason>().notNull(),
+	// Set if the bot removed them for not answering, so an admin can put them back
+	missed: text("missed").$type<MissedType>(),
 }),
 (table) => ({
 	unq: unique().on(table.queueId, table.userId),
@@ -299,6 +301,8 @@ export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
 	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
 	messageId: text("message_id").$type<Snowflake>(),
 	dmMessageId: text("dm_message_id").$type<Snowflake>(),
+	// The answer is then shown on the website instead of in Discord
+	fromWebsite: integer("from_website", { mode: "boolean" }).notNull().default(false),
 	expiresAt: integer("expires_at").$type<bigint>().notNull(),
 }),
 (table) => ({
@@ -443,3 +447,17 @@ export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({
 
 export type NewPatchNote = typeof PATCH_NOTE_TABLE.$inferInsert;
 export type DbPatchNote = typeof PATCH_NOTE_TABLE.$inferSelect;
+
+
+// What admins did on the website, and how calls made there ended. Kept for 90 days.
+export const WEBSITE_LOG_TABLE = sqliteTable("website_log", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>(), // null = the bot
+	text: text("text").notNull(),
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	guildTimeIndex: index("website_log_guild_id_time_index").on(table.guildId, table.time),
+}));

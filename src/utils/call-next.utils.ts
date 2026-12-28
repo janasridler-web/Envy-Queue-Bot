@@ -28,6 +28,7 @@ import { MemberUtils } from "./member.utils.ts";
 import { ReadyCheckUtils } from "./ready-check.utils.ts";
 import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queueMention } from "./string.utils.ts";
+import { WebsiteLogUtils } from "./website-log.utils.ts";
 
 const MINUTE_MS = 60_000n;
 // How long "Put back" works and /positions shows the channel
@@ -97,12 +98,27 @@ export namespace CallNextUtils {
 
 	export async function callNext(inter: ModalInteraction, queue: DbQueue, gameChannel: string) {
 		const store = new Store(inter.guild);
-		const channel = inter.channel as GuildTextBasedChannel;
-		const { member, problem } = findNext(store, queue, inter.member);
+		const { call, problem } = await startCall(store, queue, inter.member, inter.channel as GuildTextBasedChannel, gameChannel, inter);
 		if (problem) {
 			await inter.respond(problem);
 			return;
 		}
+		await inter.respond(`Called ${userMention(call.userId)}. You'll see their answer here.`);
+		await sendCallDm(store, call);
+	}
+
+	/** The answer is shown on the website, not in Discord. */
+	export async function callNextFromWebsite(store: Store, queue: DbQueue, caller: GuildMember, channel: GuildTextBasedChannel, gameChannel: string) {
+		const result = await startCall(store, queue, caller, channel, gameChannel);
+		if (result.call) await sendCallDm(store, result.call);
+		return result;
+	}
+
+	async function startCall(
+		store: Store, queue: DbQueue, caller: GuildMember, channel: GuildTextBasedChannel, gameChannel: string, inter?: ModalInteraction
+	): Promise<{ call?: DbActiveCall, problem?: string }> {
+		const { member, problem } = findNext(store, queue, caller);
+		if (problem) return { problem };
 
 		const call = db.insert(ACTIVE_CALL_TABLE).values({
 			guildId: store.guild.id,
@@ -110,12 +126,13 @@ export namespace CallNextUtils {
 			memberId: member.id,
 			userId: member.userId,
 			queueName: queue.name,
-			calledBy: inter.member.id,
+			calledBy: caller.id,
+			fromWebsite: !inter,
 			gameChannel,
 			messageChannelId: channel.id,
 			expiresAt: BigInt(Date.now()) + queue.callTimeoutMinutes * MINUTE_MS,
 		}).returning().get();
-		leaderInteractions.set(call.id, inter);
+		if (inter) leaderInteractions.set(call.id, inter);
 
 		try {
 			const message = await channel.send({
@@ -140,13 +157,11 @@ export namespace CallNextUtils {
 			console.error("Failed to notify next player:", error);
 			claim(store.guild.id, call.id);
 			leaderInteractions.delete(call.id);
-			await inter.respond("I couldn't post in this channel, so nobody was called.");
-			return;
+			return { problem: "I couldn't post in this channel, so nobody was called." };
 		}
 
 		DisplayUtils.requestDisplayUpdate({ store, queueId: queue.id });
-		await inter.respond(`Called ${userMention(call.userId)}. You'll see their answer here.`);
-		await sendCallDm(store, call);
+		return { call };
 	}
 
 	// ====================================================================
@@ -408,7 +423,34 @@ export namespace CallNextUtils {
 			return;
 		}
 
-		db.delete(ACCEPTED_CALL_TABLE).where(where).run();
+		const queue = giveSpotBack(store, accepted);
+
+		const content = `${userMention(accepted.userId)} has their old spot back.`;
+		if (inter.message.flags.has(MessageFlags.Ephemeral)) {
+			await inter.update({ content, components: [] });
+		}
+		else {
+			await inter.respond({ content, ephemeral: true });
+			await inter.message.delete().catch(() => null);
+		}
+		await finishPutBack(store, queue, accepted);
+	}
+
+	/** Returns who was put back, or nothing if it's too late. */
+	export async function putBackFromWebsite(store: Store, acceptedId: bigint) {
+		const accepted = db.select().from(ACCEPTED_CALL_TABLE).where(and(
+			eq(ACCEPTED_CALL_TABLE.guildId, store.guild.id),
+			eq(ACCEPTED_CALL_TABLE.id, acceptedId),
+			gt(ACCEPTED_CALL_TABLE.expiresAt, BigInt(Date.now()))
+		)).get();
+		if (!accepted) return;
+		const queue = giveSpotBack(store, accepted);
+		await finishPutBack(store, queue, accepted);
+		return { queue, userId: accepted.userId };
+	}
+
+	function giveSpotBack(store: Store, accepted: DbAcceptedCall) {
+		db.delete(ACCEPTED_CALL_TABLE).where(eq(ACCEPTED_CALL_TABLE.id, accepted.id)).run();
 		store.insertMember({
 			guildId: accepted.guildId,
 			queueId: accepted.queueId,
@@ -419,18 +461,11 @@ export namespace CallNextUtils {
 			priorityOrder: accepted.priorityOrder,
 			confirmedTime: BigInt(Date.now()),
 		});
-
-		const content = `${userMention(accepted.userId)} has their old spot back.`;
-		if (inter.message.flags.has(MessageFlags.Ephemeral)) {
-			await inter.update({ content, components: [] });
-		}
-		else {
-			await inter.respond({ content, ephemeral: true });
-			await inter.message.delete().catch(() => null);
-		}
-
 		DisplayUtils.requestDisplayUpdate({ store, queueId: accepted.queueId });
-		const queue = store.dbQueues().get(accepted.queueId);
+		return store.dbQueues().get(accepted.queueId);
+	}
+
+	async function finishPutBack(store: Store, queue: DbQueue, accepted: DbAcceptedCall) {
 		await tellPutBack(store, queue, accepted);
 		await MemberUtils.modifyMemberRoles(store, accepted.userId, queue.roleInQueueId, "add");
 	}
@@ -493,6 +528,18 @@ export namespace CallNextUtils {
 		leaderInteractions.delete(call.id);
 
 		const jsMember = await store.jsMember(call.userId);
+		if (call.fromWebsite) {
+			const name = jsMember?.displayName ?? "Someone";
+			// Missed calls are already on record
+			if (outcome !== "missed") {
+				WebsiteLogUtils.add(store.guild.id, null, {
+					accepted: `${name} is on the way to ${call.queueName}, channel ${call.gameChannel}`,
+					declined: `${name} can't make it to ${call.queueName}, and was removed from it`,
+					gone: `${name} is no longer in ${call.queueName}, so the call ended`,
+				}[outcome]);
+			}
+			return;
+		}
 		const player = userMention(call.userId) + (jsMember ? ` (${escapeMarkdown(jsMember.user.username)})` : "");
 		const queueName = bold(escapeMarkdown(call.queueName));
 		const text = {

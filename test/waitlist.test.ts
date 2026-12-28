@@ -44,14 +44,14 @@ const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 const json = (value: any) => JSON.parse(JSON.stringify(value));
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 let nextId = 5000;
-const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false };
+const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false, gone: new Set<string>() };
 const privates: any[] = [];
 
 function makeChannel(id: string) {
 	const msgs = new Map<string, any>();
 	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
 	const channel: any = {
-		id, msgs, guild: null, permissionsFor: () => ({ has: () => !state.cannotPing }),
+		id, msgs, guild: null, type: 0, name: `channel-${id}`, permissionsFor: () => ({ has: () => !state.cannotPing }),
 		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
 		messages: {
 			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
@@ -83,12 +83,19 @@ const member = (u: string) => {
 };
 const guild: any = {
 	id: G, name: "Envy",
-	channels: { cache: new Map(Object.entries(channels)), fetch: async (id: string) => channels[id] ?? null },
-	members: { fetch: async (u: string) => member(u), fetchMe: async () => member("0") },
-	roles: { fetch: async (id: string) => state.roles.has(id) ? { id } : null },
+	channels: { cache: new Map([...Object.entries(channels), ["61", { id: "61", type: 2, name: "Party 1" }]]), fetch: async (id: string) => channels[id] ?? null },
+	members: {
+		fetch: async (u: any) => {
+			const id = u.user ?? u;
+			if (state.gone.has(id)) throw Object.assign(new Error("Unknown Member"), { status: 404 });
+			return member(id);
+		}, fetchMe: async () => member("0"),
+	},
+	roles: { cache: new Map([[G, { id: G, name: "@everyone" }], ["70", { id: "70", name: "Hold helpers", mentionable: true }]]), fetch: async (id: string) => state.roles.has(id) ? { id } : null },
 };
-main.guild = guild;
+for (const channel of [main, checks, log]) channel.guild = guild;
 (CLIENT.guilds as any).fetch = async () => guild;
+CLIENT.guilds.cache.set(G, guild);
 
 function interaction(u: string, kind: string, extra: any) {
 	const i: any = {
@@ -136,10 +143,10 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE]) db.delete(table).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE, schema.WEBSITE_LOG_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
 	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
-	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false;
+	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false; state.gone.clear();
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
 	await redraw();
@@ -582,4 +589,187 @@ test("calls are also sent by DM and can be answered there, unless someone turns 
 	// blocked DMs don't stop the call
 	ask = find(main, "call-accept"); await press("13", ask.customId, ask); state.dmsBlocked = true; await join("14"); await call("20"); assert.ok(find(main, "call-accept")); await minutes(5);
 	assert.ok([...main.msgs.values()].some(m => /^<@14> You didn't answer/.test(m.content)));
+});
+
+// ====================================================================
+//                             The website
+// ====================================================================
+
+const SITE = "http://localhost:39871";
+process.env.CLIENT_ID = "1234";
+process.env.WEBSITE_URL = SITE;
+process.env.DISCORD_CLIENT_SECRET = "secret";
+const { Website } = await import("../src/website/server.ts");
+const siteServer = Website.start();
+test.after(() => { siteServer.close(); });
+
+// Stands in for Discord's login. The code is the id of whoever is logging in.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (url: any, options: any) => {
+	if (String(url).endsWith("/oauth2/token")) {
+		assert.equal(options.body.get("redirect_uri"), `${SITE}/auth/callback`);
+		return Response.json({ access_token: options.body.get("code") });
+	}
+	if (String(url).endsWith("/users/@me")) return Response.json({ id: options.headers.Authorization.split(" ")[1] });
+	return realFetch(url, options);
+}) as any;
+
+async function logIn(u: string) {
+	const start = await fetch(`${SITE}/login`, { redirect: "manual" });
+	const cookie = start.headers.get("set-cookie").split(";")[0];
+	const loginState = new URL(start.headers.get("location")).searchParams.get("state");
+	const done = await fetch(`${SITE}/auth/callback?code=${u}&state=${loginState}`, { redirect: "manual", headers: { cookie } });
+	const session = done.headers.getSetCookie().find(value => value.startsWith("session="))?.split(";")[0];
+	return { session, location: done.headers.get("location") };
+}
+const getState = async (session: string): Promise<any> => (await fetch(`${SITE}/api/state`, { headers: { cookie: session ?? "" } })).json();
+async function siteAct(session: string, body: any, origin = SITE): Promise<any> {
+	const response = await fetch(`${SITE}/api/action`, { method: "POST", headers: { cookie: session ?? "", origin }, body: JSON.stringify(body) });
+	const result = { status: response.status, ...await response.json() as any };
+	await settle();
+	return result;
+}
+
+test("website: only admins get in, and only while they're admins", async () => {
+	assert.equal((await fetch(`${SITE}/`)).status, 200);
+	assert.equal((await fetch(`${SITE}/api/state`)).status, 401);
+	assert.equal((await siteAct(null, { type: "addQueue", name: "Nope" })).status, 401);
+	assert.deepEqual(await logIn("30"), { session: undefined, location: "/?problem=access" });
+	// A login has to be finished in the browser that started it
+	const start = await fetch(`${SITE}/login`, { redirect: "manual" });
+	const loginState = new URL(start.headers.get("location")).searchParams.get("state");
+	const stolen = await fetch(`${SITE}/auth/callback?code=1&state=${loginState}`, { redirect: "manual" });
+	assert.equal(stolen.headers.get("location"), "/?problem=login");
+
+	const { session, location } = await logIn("1");
+	assert.equal(location, "/");
+	assert.equal((await getState(session)).me, "Name1");
+	assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" }, "https://elsewhere.example")).status, 403);
+	assert.equal((await siteAct(session, { type: "constructor" })).status, 400);
+
+	state.admins.delete("1");
+	try {
+		assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" })).status, 401);
+	}
+	finally {
+		state.admins.add("1");
+	}
+	assert.equal((await fetch(`${SITE}/api/state`, { headers: { cookie: session } })).status, 401, "logged out for good");
+	assert.equal(new Store(guild).dbQueues().size, 2);
+});
+
+test("website: calling someone, and seeing the answer there instead of in Discord", async () => {
+	const { session } = await logIn("1");
+	await join("10"); await join("11"); await join("12");
+	let queue = (await getState(session)).queues[0];
+	assert.deepEqual(queue.people.map((p: any) => [p.name, p.tag]), [["Name10", "user_10"], ["Name11", "user_11"], ["Name12", "user_12"]]);
+	const callIt = (channel: string, memberId = queue.next.id) => siteAct(session, { type: "call", queueId: "1", memberId, channel });
+	assert.match((await callIt(" ")).error, /Add the channel/);
+	assert.match((await callIt("7", queue.people[1].id)).error, /Name10 is next now/);
+	assert.equal((await callIt("7")).message, "Called Name10");
+	assert.match((await callIt("7")).error, /already been called/);
+	const ping = find(main, "call-accept");
+	assert.match(ping.content, /<@10> A spot is available[^]*Called by: <@1>/); assert.doesNotMatch(ping.content, /channel 7/);
+	assert.ok(find(dm("10"), "call-accept"));
+
+	const before = main.msgs.size;
+	await press("10", ping.customId, ping);
+	assert.ok(main.msgs.size < before, "nothing about the answer is posted");
+	const site = await getState(session); queue = site.queues[0];
+	assert.deepEqual(queue.onTheWay.map((p: any) => [p.name, p.channel]), [["Name10", "7"]]);
+	assert.match(site.log[0].what, /Name10 is on the way to Duskmanders, channel 7/);
+	assert.match((await siteAct(session, { type: "putBack", acceptedId: queue.onTheWay[0].id })).message, /old spot back/);
+	assert.deepEqual(waiting(1), ["10", "11", "12"]);
+
+	queue = (await getState(session)).queues[0];
+	await callIt("8"); assert.match((await siteAct(session, { type: "cancelCall", queueId: "1" })).message, /Cancelled the call to Name10/);
+	assert.equal(CallNextUtils.getActiveCall(G, 1n), undefined); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	await call("20"); await press("10", find(main, "call-decline").customId, find(main, "call-decline"));
+	assert.match(privates.at(-1).content, /can't make it/, "calls made in Discord still answer there");
+});
+
+test("website: move, remove, undo, and restore people the bot removed", async () => {
+	const { session } = await logIn("1");
+	for (const u of ["10", "11", "12"]) await join(u);
+	const person = async (name: string) => (await getState(session)).queues[0].people.find((p: any) => p.name === name).id;
+	const moved = await siteAct(session, { type: "move", memberId: await person("Name12"), direction: "up" });
+	assert.deepEqual(waiting(1), ["10", "12", "11"]);
+	await siteAct(session, moved.undo); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	assert.match((await siteAct(session, { type: "move", memberId: await person("Name10"), direction: "up" })).error, /already first/);
+
+	const gone = await siteAct(session, { type: "remove", memberId: await person("Name11") });
+	assert.deepEqual(waiting(1), ["10", "12"]);
+	assert.equal((await getState(session)).queues[0].removed.length, 0, "only people the bot removed are listed");
+	assert.match((await siteAct(session, gone.undo)).message, /Name11 to number 2/); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	assert.equal(dms.get("11"), undefined, "no DM for an undo");
+
+	// missed call
+	await call("20"); await minutes(6); assert.deepEqual(waiting(1), ["11", "12"]);
+	let site = await getState(session);
+	assert.deepEqual(site.queues[0].removed.map((p: any) => [p.name, p.why, p.rejoined]), [["Name10", "Missed a call", false]]);
+	assert.match(site.log[0].what, /Name10 missed a call and was removed from Duskmanders/);
+	await join("13"); await join("10"); assert.deepEqual(waiting(1), ["11", "12", "13", "10"]);
+	const removedId = (await getState(session)).queues[0].removed[0].id;
+	assert.match((await siteAct(session, { type: "restore", archivedId: removedId })).message, /Name10 to number 1/);
+	assert.deepEqual(waiting(1), ["10", "11", "12", "13"]);
+	assert.match([...dm("10").msgs.values()].at(-1).content, /put back in the \*\*Duskmanders\*\* queue in \*\*Envy\*\*. You're number 1/);
+
+	// missed activity check
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 30n }).run();
+	await minutes(31); await minutes(11); assert.deepEqual(waiting(1), []);
+	site = await getState(session);
+	assert.equal(site.queues[0].removed.length, 4); assert.equal(site.queues[0].removed[0].why, "Missed an activity check");
+	const twelve = site.queues[0].removed.find((p: any) => p.name === "Name12").id, eleven = site.queues[0].removed.find((p: any) => p.name === "Name11").id;
+	await siteAct(session, { type: "restore", archivedId: twelve }); await siteAct(session, { type: "restore", archivedId: eleven });
+	assert.deepEqual(waiting(1), ["11", "12"], "in their old order, whoever is restored first");
+	state.gone.add("13");
+	assert.match((await siteAct(session, { type: "restore", archivedId: site.queues[0].removed.find((p: any) => p.name === "Name13").id })).error, /no longer in the server/);
+	await onBoard("11", "leave"); assert.match((await siteAct(session, { type: "restore", archivedId: eleven })).error, /can't be restored/, "not someone who left");
+	await minutes(24 * 60); assert.equal((await getState(session)).queues[0].removed.length, 0);
+});
+
+test("website: queue and bot settings", async () => {
+	const { session } = await logIn("1");
+	const site = await getState(session);
+	const fields = site.queueFields.flatMap((g: any) => g.fields);
+	assert.equal(fields.length, 32);
+	const own = ["id", "guildId"];
+	assert.deepEqual(Object.keys(new Store(guild).dbQueues().get(1n)).filter(key => !own.includes(key)).sort(), fields.map((f: any) => f.key).sort(), "every queue setting is there");
+	const save = (values: any, queueId = "1") => siteAct(session, { type: "saveQueue", queueId, values });
+	assert.equal((await save(site.queues[0].settings)).message, "Nothing was changed");
+
+	const values: any = {};
+	for (const f of fields) {
+		if (["name", "longQueueWaitMinutes"].includes(f.key)) continue;
+		values[f.key] = f.type === "toggle" ? !site.queues[0].settings[f.key] : f.type === "number" ? 3 : f.type === "select" ? f.options.at(-1)[0] : "Hello";
+	}
+	assert.match((await save({ ...values, longQueueWaitMinutes: "2h 30m" })).message, /Saved settings/);
+	let queue = new Store(guild).dbQueues().get(1n);
+	assert.deepEqual([queue.lockToggle, queue.size, queue.holdRoleId, queue.longQueueWaitMinutes, queue.voiceDestinationChannelId, queue.header, queue.color], [true, 3n, "70", 150n, "61", "Hello", "Random"]);
+	assert.deepEqual((await getState(session)).queues[0].settings, { ...values, name: "Duskmanders", longQueueWaitMinutes: "2h 30m" }, "reads back the same");
+	assert.match((await save(site.queues[0].settings)).message, /Saved/);
+	queue = new Store(guild).dbQueues().get(1n);
+	assert.deepEqual([queue.lockToggle, queue.size, queue.holdRoleId, queue.longQueueNote], [false, null, null, null]);
+
+	for (const [bad, group, error] of [
+		[{ name: " " }, "General", /Add a name/], [{ name: "echopus" }, "General", /already a queue/], [{ callTimeoutMinutes: 0 }, "Calls and holds", /1 or more/],
+		[{ readyCheckAttempts: 11 }, "Activity checks", /from 1 to 10/], [{ longQueueSize: 4 }, "Long queue note", /Add the note/], [{ longQueueWaitMinutes: "soon" }, "Long queue note", /like 2h 30m/],
+		[{ holdRoleId: G }, "Calls and holds", /isn't there/], [{ size: 1.5 }, "General", /whole number/],
+	] as any) {
+		const result = await save(bad); assert.equal(result.status, 400); assert.equal(result.group, group); assert.match(result.error, error);
+	}
+	await save({ guildId: "1", id: 5 }); assert.equal(new Store(guild).dbQueues().get(1n).guildId, G, "only settings can be changed");
+
+	const added = await siteAct(session, { type: "addQueue", name: "Zipangu", channelId: "52" }); assert.equal(added.message, "Added Zipangu"); await redraw();
+	assert.match(JSON.stringify([...checks.msgs.values()]), /Zipangu/); assert.match((await siteAct(session, { type: "addQueue", name: "ZIPANGU" })).error, /already a queue/);
+	const id = (await getState(session)).queues.at(-1).id;
+	assert.equal((await siteAct(session, { type: "deleteQueue", queueId: id })).message, "Deleted Zipangu"); assert.equal(new Store(guild).dbQueues().size, 2);
+
+	const bot = (v: any) => siteAct(session, { type: "saveBot", values: v });
+	assert.match((await bot({ holdIntervalMinutes: "31d" })).error, /up to 30 days/); assert.match((await bot({ logChannelId: "999" })).error, /isn't there/);
+	assert.match((await bot({ maxHolds: 2, holdIntervalMinutes: "12h", logChannelId: "53", awayChannelId: "52" })).message, /Saved bot settings/);
+	const { maxHolds, holdIntervalMinutes, logChannelId, logScope } = new Store(guild).dbGuild(); assert.deepEqual([maxHolds, holdIntervalMinutes, logChannelId, logScope], [2n, 720n, "53", "all"]);
+	assert.ok(find(checks, "away-"), "the time away form was posted");
+	assert.match(JSON.stringify([...log.msgs.values()]), /changed the bot settings.*on the website/);
+	assert.match((await getState(session)).log[0].what, /changed the bot settings: holds each person gets/);
 });

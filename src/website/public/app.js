@@ -6,12 +6,15 @@ const dialog = document.getElementById("dialog");
 const toastArea = document.getElementById("toast");
 
 let state; // what the bot last sent
+let away; // the same for the calendar, which is only loaded while it's open
 let lastJson = "";
 let loggedOut = false;
 let offline = false;
 let view = "queues";
 let search = "";
 let openPerson = null;
+let month = null; // YYYY-MM
+let day = null; // YYYY-MM-DD
 let busy = false;
 
 // Everything goes through here, and text is only ever added as text, so names can't add anything to the page
@@ -62,10 +65,12 @@ async function refresh() {
 	if (loggedOut) return;
 	try {
 		const next = await request("/api/state");
-		const json = JSON.stringify(next);
+		const nextAway = view === "away" ? await request("/api/away") : away;
+		const json = JSON.stringify([next, nextAway]);
 		if (json === lastJson && !offline) return;
 		lastJson = json;
 		state = next;
+		away = nextAway;
 		offline = false;
 	}
 	catch (error) {
@@ -146,11 +151,11 @@ function loginPage() {
 }
 
 function page() {
-	const tab = (name, label) => button(label, () => { view = name; render(); }, { "aria-pressed": String(view === name), "data-key": `tab-${name}` });
+	const tab = (name, label) => button(label, () => { view = name; search = ""; render(); if (name === "away") refresh(); }, { "aria-pressed": String(view === name), "data-key": `tab-${name}` });
 	return [
 		h("header", {},
 			h("span", { class: "brand" }, "Envy Queue Bot"),
-			h("nav", { "aria-label": "Pages" }, tab("queues", "Queues"), tab("log", "Change log"),
+			h("nav", { "aria-label": "Pages" }, tab("queues", "Queues"), tab("away", "Time away"), tab("log", "Change log"),
 				button("Bot settings", () => openSettings(null), { "data-key": "bot-settings" })),
 			h("div", { class: "account" },
 				state.guilds.length > 1
@@ -162,7 +167,7 @@ function page() {
 			)
 		),
 		offline && h("div", { class: "offline", role: "alert" }, "I can't reach the bot, so this may be out of date. Trying again..."),
-		view === "log" ? logPage() : queuesPage(),
+		view === "log" ? logPage() : view === "away" ? awayPage() : queuesPage(),
 	].filter(Boolean);
 }
 
@@ -175,6 +180,7 @@ async function logOut() {
 
 async function changeServer(id) {
 	await request("/api/server", { id }).catch(error => showToast(error.message));
+	away = undefined;
 	await refresh();
 }
 
@@ -200,16 +206,18 @@ function queuesPage() {
 				h("h1", {}, "All queues"),
 				h("p", { class: "muted" }, `${plural(state.waiting, "person", "people")} waiting in ${plural(state.queues.length, "queue", "queues")}, ${calls} being called, ${holding} holding`)
 			),
-			h("input", {
-				type: "search", "aria-label": "Find a person", placeholder: "Find a person", value: search, "data-key": "search",
-				oninput: event => { search = event.target.value; render(); },
-			}),
+			searchBox(),
 			button("New queue", openNewQueue, { class: "outline", "data-key": "new-queue" })
 		),
 		h("div", { class: "queues" }, state.queues.map(queueCard)),
 		!state.queues.length && h("p", { class: "muted" }, "There are no queues yet. Press New queue to add one.")
 	);
 }
+
+const searchBox = () => h("input", {
+	type: "search", "aria-label": "Find a person", placeholder: "Find a person", value: search, "data-key": "search",
+	oninput: event => { search = event.target.value; render(); },
+});
 
 const matches = person => {
 	const text = search.trim().toLowerCase();
@@ -260,9 +268,9 @@ function personRow(queue, person, index) {
 	const isOpen = openPerson === person.id;
 	const [note, kind] =
 		queue.call?.memberId === person.id ? ["Being called", "called"] :
-		person.holding ? [`Holding for ${person.holding}`, "holding"] :
-		person.priority ? [`Priority, @${person.tag}`, "priority"] :
-		[person.tag && `@${person.tag}`, ""];
+			person.holding ? [`Holding for ${person.holding}`, "holding"] :
+				person.priority ? [`Priority, @${person.tag}`, "priority"] :
+					[person.tag && `@${person.tag}`, ""];
 	const move = direction => act({ type: "move", memberId: person.id, direction });
 	return h("li", { class: isOpen ? "open" : "" },
 		h("button", {
@@ -279,6 +287,119 @@ function personRow(queue, person, index) {
 			button("Move down", () => move("down"), { disabled: index === queue.people.length - 1, "data-key": `down-${person.id}` }),
 			button("Remove", () => act({ type: "remove", memberId: person.id }), { class: "danger", "data-key": `remove-${person.id}` })
 		)
+	);
+}
+
+// ====================================================================
+//                              Calendar
+// ====================================================================
+
+const LANES = 4; // bars per week before "+2 more"
+
+// Days are YYYY-MM-DD text, which sorts correctly. UTC keeps them from shifting with the viewer's timezone.
+const addDays = (date, days) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+const weekday = date => new Date(date).getUTCDay();
+const formatDate = (date, options) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options }).format(new Date(date));
+const longDate = date => formatDate(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const isAway = (entry, date) => entry.start <= date && date < entry.back;
+
+function changeMonth(by) {
+	const [year, number] = month.split("-").map(Number);
+	month = new Date(Date.UTC(year, number - 1 + by, 1)).toISOString().slice(0, 7);
+	render();
+}
+
+function awayPage() {
+	if (!away) return h("main", {}, h("h1", {}, "Time away"), h("p", { class: "muted" }, "Loading..."));
+	month ??= away.today.slice(0, 7);
+	day ??= away.today;
+	const entries = away.entries.filter(matches);
+	const awayToday = away.entries.filter(entry => isAway(entry, away.today)).length;
+
+	const weeks = [];
+	const first = `${month}-01`;
+	for (let start = addDays(first, -weekday(first)); start < first || start.startsWith(month); start = addDays(start, 7)) weeks.push(start);
+
+	return h("main", {},
+		h("div", { class: "top" },
+			h("div", {}, h("h1", {}, "Time away"), h("p", { class: "muted" }, `${plural(awayToday, "person", "people")} away today`)),
+			searchBox()
+		),
+		!away.entries.length && h("p", { class: "empty" }, "Nobody has added time away yet. People add it with /away add, or with the form an admin posts using /away-admin channel."),
+		h("div", { class: "away" },
+			h("section", { class: "calendar", "aria-label": "Calendar" },
+				h("div", { class: "month" },
+					h("h2", { "aria-live": "polite" }, formatDate(first, { month: "long", year: "numeric" })),
+					button("Today", () => { month = away.today.slice(0, 7); day = away.today; render(); }, { "data-key": "today" }),
+					button("Previous", () => changeMonth(-1), { "aria-label": "Previous month", "data-key": "previous-month" }),
+					button("Next", () => changeMonth(1), { "aria-label": "Next month", "data-key": "next-month" })
+				),
+				h("div", { class: "weekdays", "aria-hidden": "true" }, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(name => h("span", {}, name))),
+				weeks.map(start => weekRow(start, entries)),
+				h("p", { class: "legend" }, h("span", { class: "bar" }, "Unavailable"), h("span", { class: "bar limited" }, "Limited"))
+			),
+			awayList(entries)
+		)
+	);
+}
+
+function weekRow(start, entries) {
+	const days = [0, 1, 2, 3, 4, 5, 6].map(offset => addDays(start, offset));
+	const lanes = []; // for each lane, the first day it's free again
+	const hidden = new Map();
+	const bars = [];
+	for (const entry of entries) {
+		const from = entry.start > start ? entry.start : start;
+		const until = entry.back < addDays(start, 7) ? entry.back : addDays(start, 7);
+		if (from >= until) continue;
+		let lane = lanes.findIndex(free => free <= from);
+		if (lane === -1) lane = lanes.length;
+		lanes[lane] = until;
+		if (lane >= LANES) {
+			days.filter(date => isAway(entry, date)).forEach(date => hidden.set(date, (hidden.get(date) ?? 0) + 1));
+			continue;
+		}
+		// The days themselves are the buttons, and say how many people are away
+		const bar = h("span", {
+			class: `bar${entry.limited ? " limited" : ""}${entry.start < start ? " from-before" : ""}${entry.back > until ? " goes-on" : ""}`,
+			"aria-hidden": "true",
+		}, entry.name);
+		bar.style.gridRow = lane + 2;
+		bar.style.gridColumn = `${days.indexOf(from) + 1} / span ${days.filter(date => date >= from && date < until).length}`;
+		bars.push(bar);
+	}
+	const cells = days.map((date, index) => {
+		const count = entries.filter(entry => isAway(entry, date)).length;
+		const cell = h("button", {
+			type: "button", "data-key": `day-${date}`,
+			class: `day${date.startsWith(month) ? "" : " other"}${date === away.today ? " today" : ""}`,
+			"aria-pressed": String(date === day && !search.trim()),
+			"aria-label": `${longDate(date)}, ${count} away`,
+			onclick: () => { day = date; search = ""; render(); },
+		}, h("span", {}, String(Number(date.slice(8)))));
+		cell.style.gridColumn = index + 1;
+		return cell;
+	});
+	const more = [...hidden].map(([date, count]) => {
+		const label = h("span", { class: "more", "aria-hidden": "true" }, `+${count} more`);
+		label.style.gridColumn = days.indexOf(date) + 1;
+		return label;
+	});
+	return h("div", { class: "week" }, cells, bars, more);
+}
+
+/** Who's away on the chosen day, or everything for the people who match the search. */
+function awayList(entries) {
+	const searching = search.trim();
+	const list = searching ? entries : entries.filter(entry => isAway(entry, day)).sort((a, b) => a.limited - b.limited || a.name.localeCompare(b.name));
+	return h("section", { class: "away-list", "aria-label": "Who's away" },
+		h("h2", {}, searching ? "Search results" : longDate(day)),
+		h("p", { class: "muted" }, searching ? plural(list.length, "absence", "absences") : list.length ? `${list.length} away` : "Nobody has said they're away."),
+		h("ol", {}, list.map(entry => h("li", {},
+			h("div", {}, h("b", {}, entry.name), h("span", { class: `bar${entry.limited ? " limited" : ""}` }, entry.limited ? "Limited" : "Unavailable")),
+			h("span", { class: "muted small" }, `@${entry.tag}`),
+			h("span", { class: "small" }, `${longDate(entry.start)}, back ${longDate(entry.back)}`)
+		)))
 	);
 }
 
@@ -388,14 +509,14 @@ function fieldRow(field, draft) {
 	const value = draft[key];
 	const input =
 		type === "toggle" ? h("input", { type: "checkbox", checked: value, onchange: event => { draft[key] = event.target.checked; } }) :
-		type === "number" ? h("input", {
-			type: "number", min: min ?? 0, max, value,
-			oninput: event => { draft[key] = event.target.value === "" ? "" : Number(event.target.value); },
-		}) :
-		type === "select" ? h("select", { onchange: event => { draft[key] = event.target.value; } },
-			!options.some(([id]) => id === value) && h("option", { value, selected: true }, "No longer available"),
-			options.map(([id, name]) => h("option", { value: id, selected: id === value }, name))) :
-		h("input", { type: "text", maxlength: max, placeholder, value, oninput: event => { draft[key] = event.target.value; } });
+			type === "number" ? h("input", {
+				type: "number", min: min ?? 0, max, value,
+				oninput: event => { draft[key] = event.target.value === "" ? "" : Number(event.target.value); },
+			}) :
+				type === "select" ? h("select", { onchange: event => { draft[key] = event.target.value; } },
+					!options.some(([id]) => id === value) && h("option", { value, selected: true }, "No longer available"),
+					options.map(([id, name]) => h("option", { value: id, selected: id === value }, name))) :
+					h("input", { type: "text", maxlength: max, placeholder, value, oninput: event => { draft[key] = event.target.value; } });
 	return h("label", { class: "field" }, h("span", {}, label, hint && h("small", {}, hint)), input);
 }
 

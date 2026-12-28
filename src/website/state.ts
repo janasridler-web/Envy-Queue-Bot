@@ -2,9 +2,10 @@ import { type Guild, type GuildMember, type Snowflake } from "discord.js";
 import { and, eq, gt } from "drizzle-orm";
 
 import { db } from "../db/db.ts";
-import { ACCEPTED_CALL_TABLE, type DbQueue } from "../db/schema.ts";
+import { ACCEPTED_CALL_TABLE, AWAY_TABLE, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import { MissedType } from "../types/db.types.ts";
+import { AwayActivity, MissedType } from "../types/db.types.ts";
+import { AwayDateUtils } from "../utils/away-date.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
 import { LongQueueUtils } from "../utils/long-queue.utils.ts";
@@ -37,6 +38,29 @@ export namespace Names {
 	export async function settle(ms: number) {
 		await Promise.race([Promise.all(loading.values()), new Promise(resolve => setTimeout(resolve, ms))]);
 	}
+}
+
+/** Everyone's time away, for the calendar. Dates are YYYY-MM-DD, and `back` is the first day they're around again. */
+export async function getAway(guild: Guild) {
+	const build = () => ({
+		today: AwayDateUtils.today(),
+		entries: db.select().from(AWAY_TABLE).where(eq(AWAY_TABLE.guildId, guild.id)).orderBy(AWAY_TABLE.startDate, AWAY_TABLE.id).all()
+			.map(({ id, userId, username, startDate, backDate, activity }) => {
+				const { name, tag } = Names.get(guild, userId);
+				const found = tag && tag !== userId; // otherwise they've left the server, or their name is still loading
+				return {
+					id: String(id),
+					name: found ? name : username,
+					tag: found ? tag : username,
+					start: startDate,
+					back: backDate,
+					limited: activity === AwayActivity.Limited,
+				};
+			}),
+	});
+	build(); // starts looking up any new names
+	await Names.settle(1500);
+	return build();
 }
 
 export async function getState(guild: Guild, viewer: GuildMember, guilds: { id: Snowflake, name: string }[]) {

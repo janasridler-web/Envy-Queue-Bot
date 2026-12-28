@@ -790,3 +790,17 @@ test("website: queue and bot settings", async () => {
 	assert.match(JSON.stringify([...log.msgs.values()]), /changed the bot settings.*on the website/);
 	assert.match((await getState(session)).log[0].what, /changed the bot settings: holds each person gets/);
 });
+
+test("website: the calendar shows everyone's time away, to admins only", async () => {
+	await handle(interaction("10", "isModalSubmit", { customId: "away-form:new", fields: { getTextInputValue: (k: string) => ({ start: "today", back: "tomorrow" } as any)[k], getStringSelectValues: () => ["limited"] } }));
+	db.insert(schema.AWAY_TABLE).values({ guildId: G, userId: "99", username: "left_the_server", startDate: "2020-01-30", backDate: "2020-02-02", activity: "unavailable" as any }).run();
+	const get = (session: string) => fetch(`${SITE}/api/away`, { headers: { cookie: session ?? "" } });
+	assert.equal((await get(null)).status, 401);
+	const { session } = await logIn("1");
+	state.gone.add("99");
+	const { today, entries } = await (await get(session)).json() as any;
+	assert.deepEqual(entries.map(({ id, ...entry }: any) => entry), [
+		{ name: "left_the_server", tag: "left_the_server", start: "2020-01-30", back: "2020-02-02", limited: false },
+		{ name: "Name10", tag: "user_10", start: today, back: AwayDateUtils.addDays(today, 1), limited: true },
+	]);
+});

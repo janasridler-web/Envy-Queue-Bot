@@ -5,7 +5,7 @@ import { CLIENT } from "../client/client.ts";
 import { ActionError, runAction } from "./actions.ts";
 import { Auth } from "./auth.ts";
 import { SettingError } from "./settings.ts";
-import { getState } from "./state.ts";
+import { getAway, getState } from "./state.ts";
 
 const MAX_BODY = 20_000;
 const FILES: Record<string, [file: string, type: string]> = {
@@ -98,6 +98,11 @@ export namespace Website {
 			if (pathname === "/api/state") {
 				const { guild, admin, guilds } = await authorize(cookies.session, false);
 				sendJson(res, 200, await getState(guild, admin, guilds));
+				return;
+			}
+			if (pathname === "/api/away") {
+				const { guild } = await authorize(cookies.session, false);
+				sendJson(res, 200, await getAway(guild));
 				return;
 			}
 		}

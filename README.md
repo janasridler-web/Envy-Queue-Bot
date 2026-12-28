@@ -73,6 +73,7 @@ DISCORD_CLIENT_SECRET=your client secret
 - With `localhost`, only the computer the bot runs on can open it. Anywhere else, the address has to start with `https://`. The port comes from `PORT` if the host sets it.
 - Calls made on the website are answered there, under "On their way" and in the change log.
 - People the bot removed for not answering can be restored to their old spot for 24 hours.
+- **Time away** shows everyone's absences on a calendar. Changes are still made in Discord with `/away list`.
 
 ## Commands for admins
 

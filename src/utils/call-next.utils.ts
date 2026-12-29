@@ -18,7 +18,7 @@ import { and, eq, gt, lte } from "drizzle-orm";
 import { db } from "../db/db.ts";
 import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, CALL_DM_OFF_TABLE, type DbAcceptedCall, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import { MemberRemovalReason, MissedType } from "../types/db.types.ts";
+import { MemberRemovalReason, MissedType, QueueEvent } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
@@ -277,6 +277,8 @@ export namespace CallNextUtils {
 		if (acceptedId) acceptedInteractions.set(acceptedId, inter);
 
 		if (queue && member) {
+			if (accepted) StatisticsUtils.recordEvent(queue, QueueEvent.Accepted, member.joinTime);
+			else StatisticsUtils.recordEvent(queue, QueueEvent.Declined);
 			await MemberUtils.deleteMembers({
 				store,
 				queues: [queue],
@@ -309,6 +311,7 @@ export namespace CallNextUtils {
 					force: true,
 					quiet: true,
 				});
+				StatisticsUtils.recordEvent(queue, QueueEvent.Missed);
 				await StatisticsUtils.recordMissed(store, MissedType.Call, call.userId, [queue], call.calledBy);
 				await tellMissed(store, call);
 			}

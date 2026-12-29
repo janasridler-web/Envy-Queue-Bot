@@ -1,17 +1,32 @@
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 
+import type { Guild } from "discord.js";
+
 import { CLIENT } from "../client/client.ts";
-import { ActionError, runAction } from "./actions.ts";
+import { getAccess } from "./access.ts";
+import { runAction } from "./actions.ts";
 import { Auth } from "./auth.ts";
+import { ActionError } from "./context.ts";
+import { getPerson, searchPeople } from "./people.ts";
 import { SettingError } from "./settings.ts";
 import { getAway, getState } from "./state.ts";
+import { getStatistics } from "./statistics.ts";
 
 const MAX_BODY = 20_000;
 const FILES: Record<string, [file: string, type: string]> = {
 	"/": ["index.html", "text/html; charset=utf-8"],
 	"/app.js": ["app.js", "text/javascript; charset=utf-8"],
 	"/style.css": ["style.css", "text/css; charset=utf-8"],
+};
+
+/** What each page needs besides the queues. Only loaded while that page is open. */
+const PAGES: Record<string, (guild: Guild, params: URLSearchParams) => unknown> = {
+	"/api/away": getAway,
+	"/api/access": getAccess,
+	"/api/statistics": (guild, params) => getStatistics(guild, params.get("days")),
+	"/api/person": (guild, params) => getPerson(guild, params.get("id")),
+	"/api/people": (guild, params) => searchPeople(guild, params.get("search")),
 };
 
 class HttpError extends Error {
@@ -100,9 +115,9 @@ export namespace Website {
 				sendJson(res, 200, await getState(guild, admin, guilds));
 				return;
 			}
-			if (pathname === "/api/away") {
+			if (Object.hasOwn(PAGES, pathname)) {
 				const { guild } = await authorize(cookies.session, false);
-				sendJson(res, 200, await getAway(guild));
+				sendJson(res, 200, await PAGES[pathname](guild, searchParams));
 				return;
 			}
 		}

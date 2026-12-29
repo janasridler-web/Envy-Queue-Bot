@@ -11,7 +11,7 @@ import { HoldUtils } from "../utils/hold.utils.ts";
 import { LongQueueUtils } from "../utils/long-queue.utils.ts";
 import { RestoreUtils } from "../utils/restore.utils.ts";
 import { WebsiteLogUtils } from "../utils/website-log.utils.ts";
-import { BOT_SETTINGS, describeSettings, QUEUE_SETTINGS, readSettings, textChannels } from "./settings.ts";
+import { AWAY_SETTINGS, BOT_SETTINGS, describeSettings, QUEUE_SETTINGS, readSettings, textChannels } from "./settings.ts";
 
 const NAME_MS = 10 * 60_000;
 const LOG_LENGTH = 100;
@@ -40,16 +40,19 @@ export namespace Names {
 	}
 }
 
-/** Everyone's time away, for the calendar. Dates are YYYY-MM-DD, and `back` is the first day they're around again. */
+/** Everyone's absences, for the calendar. Dates are YYYY-MM-DD, and `back` is the first day they're around again. */
 export async function getAway(guild: Guild) {
 	const build = () => ({
 		today: AwayDateUtils.today(),
+		fields: describeSettings(AWAY_SETTINGS, guild),
+		settings: readSettings(AWAY_SETTINGS, new Store(guild).dbGuild()),
 		entries: db.select().from(AWAY_TABLE).where(eq(AWAY_TABLE.guildId, guild.id)).orderBy(AWAY_TABLE.startDate, AWAY_TABLE.id).all()
 			.map(({ id, userId, username, startDate, backDate, activity }) => {
 				const { name, tag } = Names.get(guild, userId);
 				const found = tag && tag !== userId; // otherwise they've left the server, or their name is still loading
 				return {
 					id: String(id),
+					user: userId,
 					name: found ? name : username,
 					tag: found ? tag : username,
 					start: startDate,
@@ -100,21 +103,25 @@ function buildState(guild: Guild, viewer: GuildMember, guilds: { id: Snowflake, 
 				const { name, tag } = Names.get(guild, member.userId);
 				return {
 					id: String(member.id),
+					user: member.userId,
 					name,
 					tag,
 					wait: minutesSince(member.joinTime),
 					message: member.message ?? "",
 					priority: member.priorityOrder !== null,
 					holding: hold && Names.get(guild, hold.coveredUserId).name,
+					holdLeft: hold && Math.max(0, Math.ceil((Number(hold.endsAt) - now) / 60_000)),
 				};
 			}),
 			onTheWay: accepted.filter(row => row.queueId === queue.id).map(row => ({
 				id: String(row.id),
+				user: row.userId,
 				name: Names.get(guild, row.userId).name,
 				channel: row.gameChannel,
 			})),
 			removed: removed.filter(row => row.queueId === queue.id).map(row => ({
 				id: String(row.id),
+				user: row.userId,
 				name: Names.get(guild, row.userId).name,
 				why: row.missed === MissedType.Call ? "Missed a call" : "Missed an activity check",
 				ago: minutesSince(row.archivedTime),
@@ -138,6 +145,7 @@ function buildState(guild: Guild, viewer: GuildMember, guilds: { id: Snowflake, 
 		queueFields: describeSettings(QUEUE_SETTINGS, guild),
 		botFields: describeSettings(BOT_SETTINGS, guild),
 		botSettings: readSettings(BOT_SETTINGS, store.dbGuild()),
+		holdMinutes: Number(store.dbGuild().holdMinutes),
 		channels: textChannels("Don't show it yet")(guild),
 	};
 }

@@ -12,6 +12,14 @@ export enum MissedType {
 	ReadyCheck = "ready_check",
 }
 
+export enum QueueEvent {
+	Joined = "joined",
+	// how a call ended
+	Accepted = "accepted",
+	Declined = "declined",
+	Missed = "missed",
+}
+
 export enum AwayActivity {
 	Limited = "limited",
 	Unavailable = "unavailable",

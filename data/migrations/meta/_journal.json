@@ -71,6 +71,13 @@
       "when": 1798427291039,
       "tag": "0009_admin_website",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798568282293,
+      "tag": "0010_website_statistics",
+      "breakpoints": true
     }
   ]
 }

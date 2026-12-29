@@ -28,7 +28,7 @@ type Values = Record<string, string | number | boolean>;
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
-const roles = (guild: Guild): Option[] => [
+export const roles = (guild: Guild): Option[] => [
 	["", "None"],
 	// The role with the server's id is @everyone
 	...[...guild.roles.cache.values()].filter(role => role.id !== guild.id && !role.managed).sort(byName).map(role => [role.id, role.name] as Option),
@@ -151,7 +151,16 @@ export const BOT_SETTINGS: FieldGroup[] = [
 			{ key: "readyCheckChannelId", type: "select", label: "Activity checks, if someone blocks DMs", options: textChannels("The queue's own channel") },
 			{ key: "logChannelId", type: "select", label: "Bot log", options: textChannels("No log") },
 			{ key: "logScope", type: "select", label: "What to log", options: [[Scope.All, "Everything"], [Scope.Admin, "Admin actions only"], [Scope.NonAdmin, "Member actions only"]] },
-			{ key: "awayChannelId", type: "select", label: "Time away form", options: textChannels("Not posted") },
+		],
+	},
+];
+
+/** Settings for people's absences, which have nothing to do with queues. */
+export const AWAY_SETTINGS: FieldGroup[] = [
+	{
+		name: "Absences",
+		fields: [
+			{ key: "awayChannelId", type: "select", label: "Channel for the form", hint: "People press a button there to say when they'll be away", options: textChannels("Not posted") },
 		],
 	},
 ];

@@ -15,7 +15,7 @@ import { db } from "../db/db.ts";
 import { Queries } from "../db/queries.ts";
 import { type DbArchivedMember, type DbMember, type DbQueue } from "../db/schema.ts";
 import type { Store } from "../db/store.ts";
-import { MemberRemovalReason, PullMessageDisplayType } from "../types/db.types.ts";
+import { MemberRemovalReason, PullMessageDisplayType, QueueEvent } from "../types/db.types.ts";
 import type { MemberDeleteBy } from "../types/member.types.ts";
 import type { ArrayOrCollection } from "../types/misc.types.ts";
 import { NotificationAction } from "../types/notification.types.ts";
@@ -27,6 +27,7 @@ import { LoggingUtils } from "./message-utils/logging.utils.ts";
 import { map } from "./misc.utils.ts";
 import { NotificationUtils } from "./notification.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
+import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, membersMention, queueMention, queuesMention, timeMention, usersMention } from "./string.utils.ts";
 import { WhitelistUtils } from "./whitelist.utils.ts";
 
@@ -170,7 +171,7 @@ export namespace MemberUtils {
 						LoggingUtils.log(store, true, sentMessage).catch(() => null);
 						link = sentMessage?.url;
 					}
-					await store.inter.respond(`${upperFirst(reason)}.`, false);
+					await store.inter?.respond(`${upperFirst(reason)}.`, false); // schedules have nobody to answer
 				}
 				else if (queue.pullMessageDisplayType === PullMessageDisplayType.Private) {
 					if (store.inter) {
@@ -423,6 +424,10 @@ export namespace MemberUtils {
 				positionTime = archivedMember.positionTime;
 			}
 		}
+
+		// Joining again only changes their message
+		const isNew = !store.dbMembers().some(member => member.queueId === queue.id && member.userId === jsMember.id);
+		if (isNew) StatisticsUtils.recordEvent(queue, QueueEvent.Joined);
 
 		return store.insertMember({
 			guildId: store.guild.id,

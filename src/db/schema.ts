@@ -10,6 +10,7 @@ import {
 	MemberRemovalReason,
 	MissedType,
 	PullMessageDisplayType,
+	QueueEvent,
 	ScheduleCommand,
 	Scope,
 	TimestampType,
@@ -418,6 +419,21 @@ export const MISSED_TABLE = sqliteTable("missed", ({
 }));
 
 export type DbMissed = typeof MISSED_TABLE.$inferSelect;
+
+
+// What happened in each queue, for the statistics on the website. Doesn't say who it was. Kept for 90 days.
+export const QUEUE_EVENT_TABLE = sqliteTable("queue_event", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	queueId: integer("queue_id").$type<bigint>().notNull().references(() => QUEUE_TABLE.id, { onDelete: "cascade" }),
+	type: text("type").$type<QueueEvent>().notNull(),
+	waitMinutes: integer("wait_minutes").$type<bigint>(), // only for accepted calls
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	guildTimeIndex: index("queue_event_guild_id_time_index").on(table.guildId, table.time),
+}));
 
 
 // When people are away for a while. Not related to queues.

@@ -50,7 +50,7 @@ export namespace AwayUtils {
 			.orderBy(asc(AWAY_TABLE.startDate)).all();
 	}
 
-	function getAll(guildId: Snowflake, userId: Snowflake) {
+	export function getAll(guildId: Snowflake, userId: Snowflake) {
 		return db.select().from(AWAY_TABLE)
 			.where(and(eq(AWAY_TABLE.guildId, guildId), eq(AWAY_TABLE.userId, userId)))
 			.orderBy(asc(AWAY_TABLE.startDate)).all();

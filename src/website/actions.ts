@@ -1,4 +1,4 @@
-import { type Guild, type GuildMember, type GuildTextBasedChannel, PermissionFlagsBits, type Snowflake } from "discord.js";
+import { type Guild, type GuildMember, PermissionFlagsBits } from "discord.js";
 import { eq } from "drizzle-orm";
 import { countBy } from "lodash-es";
 
@@ -9,35 +9,19 @@ import { MemberRemovalReason, Scope } from "../types/db.types.ts";
 import { AwayUtils } from "../utils/away.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { DisplayUtils } from "../utils/display.utils.ts";
+import { DurationUtils } from "../utils/duration.utils.ts";
+import { AbstractError } from "../utils/error.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
 import { MemberUtils } from "../utils/member.utils.ts";
-import { LoggingUtils } from "../utils/message-utils/logging.utils.ts";
 import { QueueUtils } from "../utils/queue.utils.ts";
 import { RestoreUtils } from "../utils/restore.utils.ts";
-import { escapeMarkdown } from "../utils/string.utils.ts";
-import { WebsiteLogUtils } from "../utils/website-log.utils.ts";
-import { BOT_SETTINGS, parseSettings, QUEUE_SETTINGS, SettingError } from "./settings.ts";
+import { ACCESS_ACTIONS } from "./access.ts";
+import { type Action, ActionError, type ActionResult, type Context, getName, getPostableChannel, record, toId, toUserId } from "./context.ts";
+import { AWAY_SETTINGS, BOT_SETTINGS, parseSettings, QUEUE_SETTINGS, SettingError } from "./settings.ts";
 
 const MONTH_MINUTES = 30n * 24n * 60n;
 
-/** A problem to show to the admin. */
-export class ActionError extends Error {
-}
-
-export interface ActionResult {
-	message: string;
-	// sent back as a new action if they press Undo
-	undo?: Record<string, unknown>;
-}
-
-interface Context {
-	guild: Guild;
-	store: Store;
-	admin: GuildMember;
-	body: Record<string, any>;
-}
-
-const ACTIONS: Record<string, (context: Context) => Promise<ActionResult>> = {
+const ACTIONS: Record<string, Action> = {
 	call: callNext,
 	cancelCall,
 	putBack,
@@ -48,24 +32,25 @@ const ACTIONS: Record<string, (context: Context) => Promise<ActionResult>> = {
 	deleteQueue,
 	saveQueue,
 	saveBot,
+	saveAway,
+	postAwayForm,
+	endHold,
+	extendHold,
+	...ACCESS_ACTIONS,
 };
 
 export async function runAction(guild: Guild, admin: GuildMember, body: Record<string, any>): Promise<ActionResult> {
 	if (!Object.hasOwn(ACTIONS, body?.type)) throw new ActionError("I don't know how to do that.");
 	const store = new Store(guild);
 	store.dbGuild(); // make sure the row exists
-	return await ACTIONS[body.type]({ guild, store, admin, body });
-}
-
-/** Adds it to the website's change log, and to the bot's log channel if there is one. */
-function record({ store, admin }: Context, text: string) {
-	WebsiteLogUtils.add(store.guild.id, admin.id, text);
-	LoggingUtils.log(store, true, `${admin} ${escapeMarkdown(text)} on the website.`).catch(() => null);
-}
-
-function toId(value: unknown) {
-	if (typeof value !== "string" || !/^\d{1,18}$/.test(value)) throw new ActionError("That isn't there any more.");
-	return BigInt(value);
+	try {
+		return await ACTIONS[body.type]({ guild, store, admin, body });
+	}
+	catch (error) {
+		// The bot's own messages for things that can't be done
+		if (error instanceof AbstractError) throw new ActionError(error.message);
+		throw error;
+	}
 }
 
 function getQueue({ store, body }: Context) {
@@ -78,20 +63,6 @@ function getMember({ store, body }: Context) {
 	const member = store.dbMembers().get(toId(body.memberId));
 	if (!member) throw new ActionError("They're no longer in that queue.");
 	return { member, queue: store.dbQueues().get(member.queueId) };
-}
-
-async function getName(store: Store, userId: Snowflake) {
-	return (await store.jsMember(userId))?.displayName ?? "Someone";
-}
-
-/** Throws unless the bot can post in the channel. */
-async function getPostableChannel({ guild }: Context, channelId: Snowflake, extra: bigint[] = []) {
-	const channel = await guild.channels.fetch(channelId).catch(() => null) as GuildTextBasedChannel;
-	const me = await guild.members.fetchMe();
-	if (!channel?.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, ...extra])) {
-		throw new ActionError(`I can't post in ${channel ? `#${channel.name}` : "that channel"}. Give the bot View Channel, Send Messages and Embed Links there, then try again.`);
-	}
-	return channel;
 }
 
 // ====================================================================
@@ -197,6 +168,27 @@ async function restore(context: Context): Promise<ActionResult> {
 	return { message: `Restored ${text}` };
 }
 
+async function endHold(context: Context): Promise<ActionResult> {
+	const { store, body } = context;
+	const userId = toUserId(body.userId);
+	if (!HoldUtils.endHold(store, userId)) throw new ActionError("That hold has already ended.");
+	const name = await getName(store, userId);
+	record(context, `ended ${name}'s hold`);
+	return { message: `Ended ${name}'s hold. They can be called again` };
+}
+
+async function extendHold(context: Context): Promise<ActionResult> {
+	const { store, body } = context;
+	const userId = toUserId(body.userId);
+	const hold = HoldUtils.extendHold(store, userId);
+	if (!hold) throw new ActionError("That hold has already ended.");
+	const name = await getName(store, userId);
+	const { holdMinutes } = store.dbGuild();
+	record(context, `gave ${name}'s hold ${holdMinutes} more minutes`);
+	const left = BigInt(Math.ceil((Number(hold.endsAt) - Date.now()) / 60_000));
+	return { message: `${name}'s hold now has ${DurationUtils.format(left)} left` };
+}
+
 // ====================================================================
 //                         Queues and settings
 // ====================================================================
@@ -274,13 +266,9 @@ async function saveBot(context: Context): Promise<ActionResult> {
 	for (const key of ["readyCheckChannelId", "logChannelId"]) {
 		if (changed[key]) await getPostableChannel(context, changed[key], [PermissionFlagsBits.EmbedLinks]);
 	}
-	const { awayChannelId, ...update } = changed;
-	const awayChannel = awayChannelId && await getPostableChannel(context, awayChannelId, [PermissionFlagsBits.EmbedLinks]);
-
-	const before = store.dbGuild();
-	if (update.logChannelId && !before.logScope) update.logScope ??= Scope.All;
-	if (Object.keys(update).length) db.update(GUILD_TABLE).set(update).where(eq(GUILD_TABLE.guildId, guild.id)).run();
-	if (awayChannelId !== undefined) await AwayUtils.setChannel(store, awayChannel ?? undefined);
+	const update = { ...changed };
+	if (update.logChannelId && !store.dbGuild().logScope) update.logScope ??= Scope.All;
+	db.update(GUILD_TABLE).set(update).where(eq(GUILD_TABLE.guildId, guild.id)).run();
 
 	if (update.maxHolds === 0n) {
 		Object.keys(countBy(HoldUtils.getRecentHolds(guild.id, MONTH_MINUTES).filter(hold => hold.active), hold => hold.userId))
@@ -291,4 +279,30 @@ async function saveBot(context: Context): Promise<ActionResult> {
 	}
 	record(context, `changed the bot settings: ${describeChanges(changed, BOT_SETTINGS)}`);
 	return { message: "Saved bot settings" };
+}
+
+async function saveAway(context: Context): Promise<ActionResult> {
+	const { guild, store, body } = context;
+	const changed = parseSettings(AWAY_SETTINGS, store.dbGuild(), body.values, guild);
+	if (!("awayChannelId" in changed)) return { message: "Nothing was changed" };
+	if (!changed.awayChannelId) {
+		await AwayUtils.setChannel(store);
+		record(context, "removed the absence form");
+		return { message: "Removed the form. People can still use /away add" };
+	}
+	return await postForm(context, changed.awayChannelId);
+}
+
+/** For when the form's message was deleted, or has been pushed up by other messages. */
+async function postAwayForm(context: Context): Promise<ActionResult> {
+	const { awayChannelId } = context.store.dbGuild();
+	if (!awayChannelId) throw new ActionError("Choose a channel and save it first.");
+	return await postForm(context, awayChannelId);
+}
+
+async function postForm(context: Context, channelId: string): Promise<ActionResult> {
+	const channel = await getPostableChannel(context, channelId, [PermissionFlagsBits.EmbedLinks]);
+	await AwayUtils.setChannel(context.store, channel);
+	record(context, `posted the absence form in #${channel.name}`);
+	return { message: `Posted the form in #${channel.name}` };
 }

@@ -58,7 +58,7 @@ After updating, run `npx drizzle-kit migrate` before starting the bot. The Docke
 
 ## Admin website
 
-An optional website for admins to see and control every queue in one place: calls, moving, removing and restoring people, settings, and a change log. It runs inside the bot, and is off unless both of these are in `.env`:
+An optional website for admins to see and control every queue in one place: calls, moving, removing and restoring people, settings, access lists, schedules, statistics, and a change log. It runs inside the bot, and is off unless both of these are in `.env`:
 
 ```
 WEBSITE_URL=http://localhost:3000
@@ -73,7 +73,10 @@ DISCORD_CLIENT_SECRET=your client secret
 - With `localhost`, only the computer the bot runs on can open it. Anywhere else, the address has to start with `https://`. The port comes from `PORT` if the host sets it.
 - Calls made on the website are answered there, under "On their way" and in the change log.
 - People the bot removed for not answering can be restored to their old spot for 24 hours.
-- **Time away** shows everyone's absences on a calendar. Changes are still made in Discord with `/away list`.
+- **People** shows everything about one person: their queues, missed calls and activity checks, holds, and absences.
+- **Absences** shows who's away on a calendar, and has the setting for the form's channel. People still change their own absences in Discord with `/away list`.
+- **Access** has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
+- **Statistics** counts joins, calls and waiting times for each queue. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days.
 
 ## Commands for admins
 

@@ -5,8 +5,9 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--ground); color: var(--text); font: 500 16px/1.4 Figtree, system-ui, sans-serif; }
-h1, h2, h3, p, ol { margin: 0; padding: 0; }
-ol { list-style: none; }
+h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+[hidden] { display: none !important; }
 button, input, select { font: inherit; color: inherit; }
 button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--raised); font-weight: 600; cursor: pointer; }
 button:hover:not(:disabled) { filter: brightness(1.15); }
@@ -22,8 +23,8 @@ input::placeholder { color: var(--muted); }
 
 header { background: #0f1122; border-bottom: 1px solid var(--line); padding: 12px 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
 .brand { font: 400 32px/1 "Jersey 10", sans-serif; }
-nav { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-nav button { background: transparent; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+nav button { padding: 0 12px; background: transparent; }
 nav button[aria-pressed="true"] { background: var(--line); }
 .account { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--muted); }
 .account b { color: var(--text); font-weight: 600; }
@@ -59,14 +60,59 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .who .priority { color: #ffb27a; }
 .who .why { color: var(--pink); }
 .wait { flex: none; color: var(--soft); font-size: 15px; font-variant-numeric: tabular-nums; }
-.person-actions { display: flex; gap: 6px; padding: 2px 8px 10px; }
-.person-actions button { flex: 1 1 auto; padding: 0 6px; font-size: 15px; }
+.person-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 8px 10px; }
+.person-actions button { flex: 1 1 auto; padding: 0 10px; font-size: 15px; }
 .person-message { padding: 0 8px 8px 42px; font-size: 15px; color: var(--soft); overflow-wrap: anywhere; }
 .empty { padding: 14px 16px 20px; color: var(--muted); }
 .extra { border-top: 1px solid var(--line); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
 .extra h3 { font-size: 15px; font-weight: 600; color: var(--soft); }
 .extra > div { display: flex; align-items: center; gap: 12px; }
 .restore { background: #1a7a48; color: #fff; font-weight: 700; }
+
+.link { min-height: 0; padding: 2px 0; background: transparent; text-align: left; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--field-line); text-underline-offset: 3px; }
+.who .link { min-height: 28px; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin-bottom: 18px; }
+.tile { padding: 14px 18px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.tile b { font-size: 32px; line-height: 1.25; }
+.hold-now { margin-bottom: 18px; }
+.hold-now > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 18px; align-items: start; }
+.card { min-width: 0; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.card ul { margin-top: 10px; }
+.card li { padding: 11px 0; border-top: 1px solid var(--line); }
+.card li, .card li > div:first-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.card li b { font-weight: 600; }
+.card .with-buttons { flex-direction: row; justify-content: space-between; align-items: center; gap: 12px; }
+.with-buttons > div:first-child { flex: 1; }
+.row-buttons { flex: none; display: flex; gap: 6px; }
+.row-buttons button { padding: 0 12px; font-size: 15px; }
+.card .none { margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--line); }
+.top .tabs { flex: none; }
+.queue-tabs { margin-bottom: 18px; }
+.found { max-width: 560px; display: flex; flex-direction: column; gap: 6px; }
+.found button { width: 100%; padding: 8px 16px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
+
+.wide-card { margin-bottom: 18px; }
+.scroll-x { overflow-x: auto; margin-top: 10px; }
+table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.numbers { width: 100%; min-width: 640px; }
+.numbers th, .numbers td { padding: 10px 14px 10px 0; text-align: right; }
+.numbers th:first-child { text-align: left; }
+.numbers thead th { color: var(--muted); font-size: 15px; font-weight: 500; }
+.numbers tbody tr { border-top: 1px solid var(--line); }
+.numbers tbody th { font-weight: 600; }
+.heat { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: separate; border-spacing: 2px; }
+.heat th { color: var(--muted); font-size: 13px; font-weight: 500; }
+.heat tbody th { text-align: left; }
+.heat td { height: 34px; padding: 0; border-radius: 4px; text-align: center; font-size: 14px; }
+.heat tbody td { background: #262b4e; }
+.heat tbody .heat-1 { background: #2f3f7a; }
+.heat tbody .heat-2 { background: #3a559f; }
+.heat tbody .heat-3 { background: #4a6ec4; color: #fff; }
+.heat tbody .heat-4 { background: #87a9f7; color: var(--ground); }
+.heat tbody .heat-5 { background: #c9dbff; color: var(--ground); }
 
 .log { max-width: 860px; margin-top: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .log li { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 2px 18px; overflow-wrap: anywhere; }
@@ -84,12 +130,23 @@ dialog.wide { max-width: 720px; }
 dialog::backdrop { background: rgba(8, 9, 20, .72); }
 dialog form { display: flex; flex-direction: column; gap: 18px; }
 dialog h2 { font-size: 22px; }
+dialog .scroll { display: flex; flex-direction: column; gap: 18px; max-height: max(200px, calc(100dvh - 230px)); overflow: auto; padding: 2px 10px 4px 2px; }
 dialog input:not([type="checkbox"]), dialog select { height: 46px; padding: 0 12px; background: var(--ground); border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; }
 .stack { display: flex; flex-direction: column; gap: 6px; }
+dialog .stack input { flex: none; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 6px; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.checks label { min-height: 40px; display: flex; align-items: center; gap: 8px; }
+.checks input { width: 24px; height: 24px; margin: 0; accent-color: var(--orange); }
+.small-button { min-height: 38px; margin-top: 6px; padding: 0 12px; font-size: 15px; }
+.results { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.results button { min-height: 40px; text-align: left; font-weight: 500; }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .tabs button { padding: 0 14px; font-size: 15px; }
 .tabs button[aria-pressed="true"] { background: var(--orange); color: var(--ink); }
 .fields { height: 400px; max-height: max(180px, calc(100dvh - 360px)); overflow: auto; border: solid #434a7d; border-width: 1px 0; padding: 4px 12px 4px 2px; }
+.fields.short { height: auto; }
 .field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 0; }
 .field > span { flex: 1 1 260px; }
 .field small { display: block; font-size: 15px; color: var(--soft); }
@@ -100,7 +157,7 @@ dialog input:not([type="checkbox"]), dialog select { height: 46px; padding: 0 12
 .error { color: var(--pink); font-weight: 600; }
 .buttons { display: flex; justify-content: flex-end; gap: 10px; }
 
-#toast { position: fixed; inset: auto 0 22px; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
+#toast { position: fixed; z-index: 10; inset: auto 0 22px; display: flex; justify-content: center; padding: 0 16px; pointer-events: none; }
 #toast div { pointer-events: auto; max-width: 560px; background: var(--text); color: var(--ground); border-radius: 12px; padding: 6px 8px 6px 18px; display: flex; align-items: center; gap: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
 #toast button { background: transparent; color: #8a3b00; font-weight: 700; }
 

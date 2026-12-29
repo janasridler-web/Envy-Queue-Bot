@@ -58,7 +58,8 @@ export namespace HoldUtils {
 			.orderBy(desc(HOLD_TABLE.startedAt)).all();
 	}
 
-	function countRecent(store: Store, userId: Snowflake) {
+	/** How many of their holds are used up right now. */
+	export function countRecent(store: Store, userId: Snowflake) {
 		return BigInt(getRecentHolds(store.guild.id, store.dbGuild().holdIntervalMinutes).filter(hold => hold.userId === userId).length);
 	}
 
@@ -320,6 +321,18 @@ export namespace HoldUtils {
 			updateDisplays(store, userId);
 		}
 		return ended.length > 0;
+	}
+
+	/** Adds the length of one hold. It doesn't use up another one. */
+	export function extendHold(store: Store, userId: Snowflake) {
+		const hold = getHold(store.guild.id, userId);
+		if (!hold) return;
+		return db.update(HOLD_TABLE).set({ endsAt: hold.endsAt + store.dbGuild().holdMinutes * MINUTE_MS }).where(eq(HOLD_TABLE.id, hold.id)).returning().get();
+	}
+
+	/** Holds from the last 30 days, newest first. */
+	export function getHolds(guildId: Snowflake, userId: Snowflake) {
+		return db.select().from(HOLD_TABLE).where(and(eq(HOLD_TABLE.guildId, guildId), eq(HOLD_TABLE.userId, userId))).orderBy(desc(HOLD_TABLE.startedAt)).all();
 	}
 
 	/** Someone who isn't in a queue any more has no place to keep. Without this, the hold would still be there when they join again. */

@@ -143,12 +143,12 @@ dialog input:not([type="checkbox"]), dialog select { height: 46px; padding: 0 12
 .away-list b { font-weight: 600; }
 .away-list .bar { flex: none; }
 /* The whole month fits in the window, and the list beside it scrolls */
-@media (min-width: 901px) {
-	.fit { height: 100dvh; min-height: 600px; display: flex; flex-direction: column; }
+@media (min-width: 701px) {
+	.fit { height: 100dvh; min-height: 530px; display: flex; flex-direction: column; }
 	.fit main { flex: 1; min-height: 0; padding-bottom: 16px; display: flex; flex-direction: column; }
-	.away { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) 290px; }
+	.away { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) clamp(220px, 26vw, 290px); }
 	.calendar { min-height: 0; display: flex; flex-direction: column; }
-	.weeks { flex: 1; min-height: 0; grid-auto-rows: minmax(60px, 1fr); }
+	.weeks { flex: 1; min-height: 0; grid-auto-rows: minmax(48px, 1fr); }
 	.away-list { overflow: auto; }
 }
 @media (max-width: 560px) {

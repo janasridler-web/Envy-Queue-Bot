@@ -129,14 +129,19 @@ function render() {
 	// The page is redrawn when something changes, so remember where the keyboard was
 	const focused = document.activeElement?.dataset?.key;
 	const caret = document.activeElement?.selectionStart;
+	const listScroll = app.querySelector(".away-list")?.scrollTop;
+	app.className = view === "away" && !loggedOut ? "fit" : "";
 	if (loggedOut) app.replaceChildren(loginPage());
 	else if (state) app.replaceChildren(...page());
 	else if (offline) app.replaceChildren(h("p", { class: "loading" }, "I can't reach the bot. Check that it's running."));
+	const list = app.querySelector(".away-list");
+	if (list && listScroll) list.scrollTop = listScroll;
 	if (focused) {
 		const element = app.querySelector(`[data-key="${CSS.escape(focused)}"]`);
 		element?.focus();
 		if (caret !== undefined && caret !== null && element?.type === "search") element.setSelectionRange(caret, caret);
 	}
+	fitLanes();
 }
 
 function loginPage() {
@@ -294,14 +299,27 @@ function personRow(queue, person, index) {
 //                              Calendar
 // ====================================================================
 
-const LANES = 4; // bars per week before "+2 more"
+let lanes = 3; // bars per week before "+2 more", set to as many as fit
 
 // Days are YYYY-MM-DD text, which sorts correctly. UTC keeps them from shifting with the viewer's timezone.
 const addDays = (date, days) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 const weekday = date => new Date(date).getUTCDay();
 const formatDate = (date, options) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options }).format(new Date(date));
 const longDate = date => formatDate(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const shortDate = date => formatDate(date, { weekday: "short", month: "short", day: "numeric" });
 const isAway = (entry, date) => entry.start <= date && date < entry.back;
+
+/** Shows as many bars per week as there's room for. Returns true if that meant drawing the page again. */
+function fitLanes() {
+	const week = app.querySelector(".week");
+	if (!week) return false;
+	const fitting = Math.max(1, Math.floor((week.clientHeight - 26) / 20));
+	if (fitting === lanes) return false;
+	lanes = fitting;
+	render();
+	return true;
+}
+window.addEventListener("resize", fitLanes);
 
 function changeMonth(by) {
 	const [year, number] = month.split("-").map(Number);
@@ -322,21 +340,21 @@ function awayPage() {
 
 	return h("main", {},
 		h("div", { class: "top" },
-			h("div", {}, h("h1", {}, "Time away"), h("p", { class: "muted" }, `${plural(awayToday, "person", "people")} away today`)),
+			h("div", {}, h("h1", {}, "Time away"), h("p", { class: "muted small" }, `${plural(awayToday, "person", "people")} away today `,
+				h("span", { class: "legend" }, h("i"), "Unavailable ", h("i", { class: "limited" }), "Limited"))),
+			h("div", { class: "month" },
+				h("h2", { "aria-live": "polite" }, formatDate(first, { month: "long", year: "numeric" })),
+				button("Previous", () => changeMonth(-1), { "aria-label": "Previous month", "data-key": "previous-month" }),
+				button("Today", () => { month = away.today.slice(0, 7); day = away.today; render(); }, { "data-key": "today" }),
+				button("Next", () => changeMonth(1), { "aria-label": "Next month", "data-key": "next-month" })
+			),
 			searchBox()
 		),
 		!away.entries.length && h("p", { class: "empty" }, "Nobody has added time away yet. People add it with /away add, or with the form an admin posts using /away-admin channel."),
 		h("div", { class: "away" },
 			h("section", { class: "calendar", "aria-label": "Calendar" },
-				h("div", { class: "month" },
-					h("h2", { "aria-live": "polite" }, formatDate(first, { month: "long", year: "numeric" })),
-					button("Today", () => { month = away.today.slice(0, 7); day = away.today; render(); }, { "data-key": "today" }),
-					button("Previous", () => changeMonth(-1), { "aria-label": "Previous month", "data-key": "previous-month" }),
-					button("Next", () => changeMonth(1), { "aria-label": "Next month", "data-key": "next-month" })
-				),
 				h("div", { class: "weekdays", "aria-hidden": "true" }, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(name => h("span", {}, name))),
-				weeks.map(start => weekRow(start, entries)),
-				h("p", { class: "legend" }, h("span", { class: "bar" }, "Unavailable"), h("span", { class: "bar limited" }, "Limited"))
+				h("div", { class: "weeks" }, weeks.map(start => weekRow(start, entries)))
 			),
 			awayList(entries)
 		)
@@ -345,17 +363,17 @@ function awayPage() {
 
 function weekRow(start, entries) {
 	const days = [0, 1, 2, 3, 4, 5, 6].map(offset => addDays(start, offset));
-	const lanes = []; // for each lane, the first day it's free again
+	const freeFrom = []; // for each lane, the first day it's free again
 	const hidden = new Map();
 	const bars = [];
 	for (const entry of entries) {
 		const from = entry.start > start ? entry.start : start;
 		const until = entry.back < addDays(start, 7) ? entry.back : addDays(start, 7);
 		if (from >= until) continue;
-		let lane = lanes.findIndex(free => free <= from);
-		if (lane === -1) lane = lanes.length;
-		lanes[lane] = until;
-		if (lane >= LANES) {
+		let lane = freeFrom.findIndex(free => free <= from);
+		if (lane === -1) lane = freeFrom.length;
+		freeFrom[lane] = until;
+		if (lane >= lanes) {
 			days.filter(date => isAway(entry, date)).forEach(date => hidden.set(date, (hidden.get(date) ?? 0) + 1));
 			continue;
 		}
@@ -381,11 +399,13 @@ function weekRow(start, entries) {
 		return cell;
 	});
 	const more = [...hidden].map(([date, count]) => {
-		const label = h("span", { class: "more", "aria-hidden": "true" }, `+${count} more`);
+		const label = h("span", { class: "more", "aria-hidden": "true" }, `+${count}`, h("span", {}, " more"));
 		label.style.gridColumn = days.indexOf(date) + 1;
 		return label;
 	});
-	return h("div", { class: "week" }, cells, bars, more);
+	const week = h("div", { class: "week" }, cells, bars, more);
+	week.style.gridTemplateRows = `26px repeat(${lanes}, 20px) minmax(0, 1fr)`;
+	return week;
 }
 
 /** Who's away on the chosen day, or everything for the people who match the search. */
@@ -398,7 +418,7 @@ function awayList(entries) {
 		h("ol", {}, list.map(entry => h("li", {},
 			h("div", {}, h("b", {}, entry.name), h("span", { class: `bar${entry.limited ? " limited" : ""}` }, entry.limited ? "Limited" : "Unavailable")),
 			h("span", { class: "muted small" }, `@${entry.tag}`),
-			h("span", { class: "small" }, `${longDate(entry.start)}, back ${longDate(entry.back)}`)
+			h("span", { class: "small" }, `${shortDate(entry.start)}, back ${shortDate(entry.back)}`)
 		)))
 	);
 }

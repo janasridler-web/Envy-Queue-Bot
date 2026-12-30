@@ -92,6 +92,14 @@ export class HelpCommand extends EveryoneCommand {
 						value: "Join queues",
 					},
 					{
+						name: commandMention("call-dms", "off"),
+						value: "Stop or start DMs when you're called",
+					},
+					{
+						name: commandMention("away", "add"),
+						value: "Tell the admins when you'll be away for a while",
+					},
+					{
 						name: commandMention("leave"),
 						value: "Leave queues",
 					},
@@ -137,6 +145,10 @@ export class HelpCommand extends EveryoneCommand {
 					{
 						name: commandMention("afk", "statistics"),
 						value: "Show who misses the most calls and ready checks",
+					},
+					{
+						name: commandMention("away-admin", "day"),
+						value: "See who is away",
 					},
 					{
 						name: commandMention("blacklist", "get"),

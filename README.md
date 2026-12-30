@@ -36,13 +36,23 @@ Built with [Discord.js](https://discord.js.org/).
 ## Calls, ready checks and holds
 
 - **Call Next** asks the leader for the in-game channel, then pings the next player with **On my way** and **Can't make it** buttons. Either answer takes them off that queue. The channel is only shown to the player once they press **On my way**, and `/positions` shows it again for 30 minutes.
+- The player also gets the call by DM, and can answer there. `/call-dms off`, or the button on the DM, stops that for them. They're still pinged in the channel.
 - The leader sees the answer privately, with a **Put back** button in case the party falls through.
 - **Ready checks** ask people who haven't used the bot for a while if they're still waiting, and remove them if they don't answer. They're sent by DM, or in the queue's channel if the person blocks DMs. Off until set with `/waitlist set`, which can also give people several chances (`ready_check_attempts`).
-- **I am holding** lets a member keep their place without being called while they cover for another player. **I need hold** asks for the in-game channel, then asks the Discord channel for someone to do that. Only the person who answers sees which channel to go to, and they're put on hold if they're in a queue. Off until set with `/waitlist holds`, which also sets how many holds each person gets and how often.
+- **I am holding** lets a member keep their place without being called while they cover for another player. **I need hold** asks for the in-game channel, then asks the Discord channel for someone to do that. Only the person who answers sees which channel to go to, and they're put on hold if they're in a queue. Off until set with `/waitlist holds`, which also sets how many holds each person gets and how often. `/waitlist hold-role` picks a role for each queue to ping when someone presses **I need hold** there; leave the role blank to ping nobody.
 - `/waitlist set` also changes how long people have to answer. It can add a note that only shows while a queue is long: over a number of people (`long_queue_over`), when the longest wait passes a time like `2h 30m` (`long_queue_wait`), or either.
 - `/waitlist check-channel` picks a channel for ready checks when someone blocks DMs. Without it, or if they can't see that channel, the check goes in the queue's channel.
 - `/afk statistics` shows the top 15 players by missed calls (last 7 days and all time) and by missed ready checks (last 30 days). Only the admin who runs it sees it. Misses are also written to the `/logging` channel if one is set.
 - `/schedule add` can turn priority on and off for a role or person at set times. See [docs/scheduled-priority.md](docs/scheduled-priority.md).
+
+## Time away
+
+A form for people who'll be away for a while. It's separate from the queues, and doesn't change anyone's place in them.
+
+- `/away-admin channel` posts the form's button in a channel. `/away add` opens the same form anywhere.
+- The form asks for the day they leave, the day they're back, and whether they'll have limited activity or be unavailable. `/away list` lets them change or cancel it.
+- `/away-admin person` shows when someone is away. `/away-admin day` shows everyone who is away on a day. Both are only visible to the admin who runs them.
+- "Today" follows `DEFAULT_SCHEDULE_TIMEZONE`. Finished entries are deleted after 90 days.
 
 After updating, run `npx drizzle-kit migrate` before starting the bot. The Docker image does this by itself.
 

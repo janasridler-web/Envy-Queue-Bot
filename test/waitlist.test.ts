@@ -37,6 +37,7 @@ const { DisplayUtils } = await import("../src/utils/display.utils.ts");
 const { ScheduleUtils } = await import("../src/utils/schedule.utils.ts");
 const { PriorityUtils } = await import("../src/utils/priority.utils.ts");
 const { DurationUtils } = await import("../src/utils/duration.utils.ts");
+const { AwayDateUtils } = await import("../src/utils/away-date.utils.ts");
 const { WaitlistUtils } = await import("../src/utils/waitlist.utils.ts");
 const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 const { HoldUtils } = await import("../src/utils/hold.utils.ts");
@@ -44,14 +45,14 @@ const { HoldUtils } = await import("../src/utils/hold.utils.ts");
 const json = (value: any) => JSON.parse(JSON.stringify(value));
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 let nextId = 5000;
-const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>() };
+const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false };
 const privates: any[] = [];
 
 function makeChannel(id: string) {
 	const msgs = new Map<string, any>();
 	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
 	const channel: any = {
-		id, msgs, guild: null, permissionsFor: () => ({ has: () => true }),
+		id, msgs, guild: null, permissionsFor: () => ({ has: () => !state.cannotPing }),
 		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
 		messages: {
 			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
@@ -85,7 +86,7 @@ const guild: any = {
 	id: G, name: "Envy",
 	channels: { cache: new Map(Object.entries(channels)), fetch: async (id: string) => channels[id] ?? null },
 	members: { fetch: async (u: string) => member(u), fetchMe: async () => member("0") },
-	roles: { fetch: async () => null },
+	roles: { fetch: async (id: string) => state.roles.has(id) ? { id } : null },
 };
 main.guild = guild;
 (CLIENT.guilds as any).fetch = async () => guild;
@@ -123,7 +124,7 @@ const onBoard = (u: string, id: string, queueId = 1) => press(u, id, { id: displ
 const call = (u: string, queueId = 1, channel = "ch-20") => handle(interaction(u, "isModalSubmit", { customId: `call-next:${queueId}`, fields: { getTextInputValue: () => channel } }));
 const slash = (u: string, commandName: string, sub: string, opts: any = {}) => {
 	const g = (k: string) => opts[k] ?? null;
-	return handle(interaction(u, "isChatInputCommand", { commandName, options: { _subcommand: sub, getString: g, getInteger: g, getUser: g, getBoolean: g, getChannel: g } }));
+	return handle(interaction(u, "isChatInputCommand", { commandName, options: { _subcommand: sub, getString: g, getInteger: g, getUser: g, getBoolean: g, getChannel: g, getRole: g } }));
 };
 const find = (where: any, id: string) => {
 	for (const m of [...(where?.msgs?.values() ?? where)].reverse()) {
@@ -136,10 +137,10 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE]) db.delete(table).run();
-	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null }).run();
-	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, logChannelId: null, logScope: null }).run();
-	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false;
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE]) db.delete(table).run();
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
+	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false;
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
 	await redraw();
@@ -406,6 +407,35 @@ test("the hold limit covers an interval that admins choose", async () => {
 	await slash("1", "waitlist", "holds", { interval: "3d" }); assert.match((await onBoard("10", "hold")).text(), /last 3 days/);
 });
 
+test("I need hold can ping a different role for each queue", async () => {
+	const needHold = async (u: string, queueId = 1) => {
+		await handle(interaction(u, "isModalSubmit", { customId: `hold-request:${queueId}`, fields: { getTextInputValue: () => "ch-7" } }));
+		return find(main, "hold-answer");
+	};
+	const roleOf = (queueId: number) => new Store(guild).dbQueues().get(BigInt(queueId)).holdRoleId;
+	const setRole = async (queues: string, role?: any, u = "1") => (await slash(u, "waitlist", "hold-role", { queues, role })).text();
+	await slash("1", "waitlist", "holds", { max_holds: 1 });
+	await setRole("1", { id: "70", mentionable: true }, "30"); assert.equal(roleOf(1), null, "admins only");
+	assert.match(await setRole("1", { id: G, mentionable: true }), /won't ping everyone/); assert.equal(roleOf(1), null);
+
+	state.roles.add("70").add("71");
+	assert.doesNotMatch(await setRole("1", { id: "70", mentionable: true }), /won't notify/);
+	assert.equal(roleOf(2), null, "other queues are left alone");
+	state.cannotPing = true;
+	assert.match(await setRole("2", { id: "71", mentionable: false }), /<@&71>.*Echopus[^]*won't notify anyone yet/);
+	state.cannotPing = false;
+	assert.match((await slash("1", "waitlist", "get")).text(), /Duskmanders.*<@&70>\n.*Echopus.*<@&71>/);
+
+	let ask = await needHold("30");
+	assert.match(ask.content, /^<@&70> <@30> needs someone.*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: ["70"] });
+	ask = await needHold("31", 2);
+	assert.match(ask.content, /^<@&71> <@31> needs someone.*Echopus/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: ["71"] });
+
+	state.roles.delete("70"); ask = await needHold("32"); // the role was deleted
+	assert.match(ask.content, /^<@32> needs someone/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: [] });
+	await setRole("2"); ask = await needHold("33", 2); assert.match(ask.content, /^<@33> needs someone/); assert.equal(roleOf(1), "70");
+});
+
 test("I need hold: a queued helper is put on hold, others just help", async () => {
 	await join("10"); await join("11"); await redraw();
 	assert.deepEqual(boardButtons(1), [["Join", "Leave", "Call Next", "Pull"]]);
@@ -416,7 +446,7 @@ test("I need hold: a queued helper is put on hold, others just help", async () =
 	assert.match(JSON.stringify((await onBoard("30", "hold-request")).modal), /Which channel are you in/);
 	assert.match((await needHold("30", "  ")).text(), /Add the channel/); assert.equal(find(main, "hold-answer"), undefined);
 	await needHold("30"); let ask = find(main, "hold-answer");
-	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [] });
+	assert.match(ask.content, /^<@30> needs someone to hold their spot in \*\*Duskmanders/); assert.deepEqual(ask.allowedMentions, { parse: [], roles: [] });
 	assert.match((await onBoard("30", "hold-request")).text(), /already asked/);
 	assert.match((await press("30", ask.customId, ask)).text(), /can't hold for yourself/);
 	assert.doesNotMatch(JSON.stringify([...main.msgs.values()]), /ch.{0,4}7"|ch-7/, "the channel isn't public"); assert.match((await needHold("30")).text(), /already asked/);
@@ -455,4 +485,118 @@ test("activity checks give several chances before removing anyone", async () => 
 	dm("10").msgs.clear(); await join("10"); await minutes(61); await minutes(5); only(/check 2 of 3/);
 	const answer = find(dm("10"), "ready-here"); await handle(interaction("10", "isButton", { customId: answer.customId, guild: null, guildId: null, member: null, message: {} }));
 	await minutes(5); assert.deepEqual(waiting(1), ["10"]); dm("10").msgs.clear(); await minutes(60); only(/check 1 of 3/); // answering starts over
+});
+
+const awayForm = (u: string, start: string, back: string, activity = "unavailable", id = "new") => handle(interaction(u, "isModalSubmit", {
+	customId: `away-form:${id}`, fields: { getTextInputValue: (k: string) => ({ start, back } as any)[k], getStringSelectValues: () => [activity] },
+}));
+const dayText = async (date?: string) => (await slash("1", "away-admin", "day", { date })).out[0].embeds[0].description;
+
+test("away dates are read however people type them, but never guessed", () => {
+	const from = "2026-12-24";
+	for (const [text, expected] of [
+		["28 Dec", "2026-12-28"], ["Dec 28", "2026-12-28"], ["december 28th, 2026", "2026-12-28"], ["28dec", "2026-12-28"], ["2026-12-28", "2026-12-28"], ["12/28", "2026-12-28"],
+		["28/12/2026", "2026-12-28"], ["Jan 5", "2027-01-05"], ["5/5", "2027-05-05"], ["24 dec", "2026-12-24"], ["1 Sept", "2027-09-01"],
+	]) assert.equal(AwayDateUtils.parse(text, from), expected, text);
+	assert.throws(() => AwayDateUtils.parse("5/6", from), /two different days.*"5 Jun" or "6 May"/);
+	for (const bad of ["Feb 30", "soon", "", "13/13", "28", "32 Dec", "Foo 3", "2026-13-01"]) assert.throws(() => AwayDateUtils.parse(bad, from), /couldn't read/, bad);
+});
+
+test("time away: form, overlaps, changing and cancelling", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	const form = (await slash("10", "away", "add")).modal;
+	assert.deepEqual(form.components.map((c: any) => c.label), ["When are you leaving?", "When will you be back?", "How active will you be?"]);
+	assert.deepEqual(form.components[2].component.options.map((o: any) => o.label), ["Limited", "Unavailable"]);
+
+	const saved = await awayForm("10", "28 Dec", "Jan 5", "limited");
+	assert.match(saved.text(), /Mon, Dec 28, 2026.*back \*\*Tue, Jan 5, 2027.*limited/); assert.equal(saved.deferred, true);
+	assert.match((await awayForm("10", "3 Jan", "10 Jan")).text(), /already said you're away.*Nothing was saved/);
+	assert.match((await awayForm("10", "5 Jan", "10 Jan")).text(), /Saved/, "leaving the day you're back is fine");
+	for (const [start, back, why] of [["10 Feb", "2027-02-10", /isn't after you leave/], ["1 Dec", "10 Dec", /already over/], ["1 Feb 2027", "1 Mar 2029", /more than a year/], ["5/6", "7 Jun", /two different days/]] as const) {
+		assert.match((await awayForm("10", start, back)).text(), why);
+	}
+	const fix = (await press("10", "away-retry")).modal; assert.equal(fix.components[0].component.value, "5/6"); assert.equal(fix.components[1].component.value, "7 Jun");
+	assert.match((await awayForm("11", "20 Dec", "27 Dec")).text(), /Saved.*Dec 20, 2026/, "people can fill it in after leaving");
+
+	const list = (await slash("10", "away", "list")).out[0]; assert.equal(list.ephemeral, true); assert.equal(list.components.length, 2);
+	const edit = list.components[0].components[0].custom_id; const id = edit.split(":")[1];
+	const change = (await press("10", edit)).modal; assert.equal(change.components[0].component.value, "2026-12-28"); assert.equal(change.components[2].component.options[0].default, true);
+	assert.match((await awayForm("10", "2026-12-29", "2027-01-05", "unavailable", id)).text(), /Updated.*Dec 29/);
+	assert.match((await press("11", edit)).text(), /already been cancelled/, "nobody can change someone else's");
+	await press("11", `away-cancel:${id}`); assert.match((await awayForm("11", "1 Mar", "3 Mar", "limited", id)).text(), /has been cancelled/);
+	assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 3);
+	assert.match((await press("10", `away-cancel:${id}`)).text(), /^Cancelled.*Dec 29/); assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 2);
+	assert.equal(waiting(1).length, 0);
+});
+
+test("time away: admins look up a person or a day, and nobody else can", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	await awayForm("10", "20 Dec", "27 Dec", "limited"); await awayForm("10", "10 Jan", "12 Jan"); await awayForm("11", "24 Dec", "25 Dec");
+	assert.match(await dayText(), /\*\*Unavailable\*\* \(1\)\n- <@11> \(user\\_11\), back Fri, Dec 25, 2026\n\n\*\*Limited\*\* \(1\)\n- <@10>/);
+	assert.doesNotMatch(await dayText("25 Dec"), /<@11>/, "not away on the day they're back"); assert.match(await dayText("26 Dec"), /<@10>/); assert.match(await dayText("27 Dec"), /Nobody/); assert.match(await dayText("20 Dec"), /<@10>/);
+	assert.match((await slash("1", "away-admin", "day", { date: "5/6" })).text(), /two different days/);
+	const next = await press("1", "away-day:2027-01-11"); assert.equal(next.updated, true); assert.match(next.out[0].embeds[0].title, /Mon, Jan 11, 2027/); assert.match(next.out[0].embeds[0].description, /<@10>/);
+	assert.deepEqual(next.out[0].components[0].components.map((b: any) => b.custom_id), ["away-day:2027-01-10", "away-day:2027-01-12"]);
+
+	const person = async () => (await slash("1", "away-admin", "person", { user: member("10").user })).out[0].embeds[0].description;
+	assert.match(await person(), /Away now[^]*Dec 20[^]*Coming up[^]*Jan 10/);
+	mock.timers.setTime(Date.UTC(2027, 0, 20)); assert.match(await person(), /Last 90 days[^]*Jan 10[^]*Dec 20/); assert.doesNotMatch(await person(), /Away now/);
+	for (const sub of ["person", "day", "channel"]) assert.match(JSON.stringify((await slash("11", "away-admin", sub, { user: member("10").user })).out), /admin access/);
+	const sneaky = await press("11", "away-day:2027-01-11"); assert.doesNotMatch(JSON.stringify(sneaky.out), /<@10>/);
+	mock.timers.setTime(Date.UTC(2027, 5, 1)); await awayForm("12", "2 Jun", "5 Jun"); assert.equal(db.select().from(schema.AWAY_TABLE).all().length, 1, "old entries are deleted");
+
+	for (let u = 200; u < 320; u++) db.insert(schema.AWAY_TABLE).values({ guildId: G, userId: `1000000000000000${u}`, username: `a_long_username_${u}`, startDate: "2027-07-01", backDate: "2027-07-03", activity: (u % 2 ? "limited" : "unavailable") as any }).run();
+	const long = await dayText("2 Jul"); assert.ok(long.length <= 4096); assert.match(long, /Unavailable\*\* \(60\)[^]*and \d+ more[^]*Limited\*\* \(60\)[^]*and \d+ more/);
+});
+
+test("the time away form lives in its own channel", async () => {
+	mock.timers.setTime(Date.UTC(2026, 11, 24, 22));
+	const before = main.msgs.size;
+	await slash("1", "away-admin", "channel", { channel: checks });
+	const panel = find(checks, "away-open"); assert.ok(panel); assert.equal(main.msgs.size, before, "nothing in the queue channel");
+	assert.ok((await press("10", "away-open", panel)).modal);
+	await awayForm("10", "28 Dec", "5 Jan"); assert.equal(checks.msgs.size, 1, "answers aren't posted");
+	assert.match((await press("10", "away-mine", panel)).text(), /Dec 28/);
+	await slash("1", "away-admin", "channel", { channel: log }); assert.equal(find(checks, "away-open"), undefined); assert.ok(find(log, "away-open"));
+	await slash("1", "away-admin", "channel"); assert.equal(find(log, "away-open"), undefined);
+	const real = checks.permissionsFor; checks.permissionsFor = () => ({ has: () => false });
+	assert.match((await slash("1", "away-admin", "channel", { channel: checks })).text(), /can't post/); checks.permissionsFor = real;
+	process.env.DEFAULT_SCHEDULE_TIMEZONE = "asia/singapore"; assert.equal(AwayDateUtils.today(), "2026-12-25"); delete process.env.DEFAULT_SCHEDULE_TIMEZONE;
+});
+
+test("calls are also sent by DM and can be answered there, unless someone turns that off", async () => {
+	const inDm = (u: string, id: string) => handle(interaction(u, "isButton", { customId: id, guild: null, guildId: null, member: null, message: {} }));
+	const dmTexts = (u: string) => [...dm(u).msgs.values()].map(m => m.content).join("|");
+	await join("10"); await join("11"); await join("12"); await join("13");
+
+	// answered in the DM
+	await call("20", 1, "ch-9"); let ask = find(dm("10"), "call-accept"); assert.ok(find(main, "call-accept")); assert.doesNotMatch(dmTexts("10"), /ch.{0,2}-9/);
+	assert.match(ask.content, /Duskmanders.*<#51>/);
+	const yes = await inDm("10", ask.customId); assert.equal(yes.updated, true); assert.match(yes.text(), /Go to channel \*\*ch\\-9\*\*/); assert.deepEqual(yes.out[0].components, []);
+	assert.deepEqual(waiting(1), ["11", "12", "13"]); assert.equal(find(main, "call-accept"), undefined); assert.match(privates.at(-1).content, /on the way/);
+	assert.match((await inDm("10", ask.customId)).text(), /already finished/);
+	const back = find(privates, "call-put-back"); await press("20", back.customId, back); assert.match(yes.text(), /put back/); assert.deepEqual(waiting(1), ["10", "11", "12", "13"]);
+	dm("10").msgs.clear();
+
+	// answered in the channel, then cancelled, then left: the DM goes away each time
+	await call("20"); ask = find(main, "call-decline"); await press("10", ask.customId, ask); assert.equal(dm("10").msgs.size, 0);
+	await call("20"); assert.equal(dm("11").msgs.size, 1); await redraw(); await onBoard("20", "cancel-call"); assert.equal(dm("11").msgs.size, 0);
+	await call("20"); await onBoard("11", "leave"); assert.equal(dm("11").msgs.size, 0);
+
+	// missed with DMs on: the call is swapped for the result
+	await call("20"); await minutes(5); assert.equal(dm("12").msgs.size, 1); assert.match(dmTexts("12"), /didn't answer a call in time/); assert.equal([...main.msgs.values()].filter(m => m.content).length, 0 + [...main.msgs.values()].filter(m => /Cancelled/.test(m.content)).length);
+
+	// turned off from the DM, without affecting the call
+	await call("20"); const off = await inDm("13", find(dm("13"), "call-dm-off").customId); assert.match(off.text(), /won't get DMs.*Envy.*\/call-dms on/); assert.ok(CallNextUtils.getActiveCall(G, 1n));
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask); assert.equal(dm("13").msgs.size, 0);
+	await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 0); assert.ok(find(main, "call-accept"));
+	await minutes(5); assert.equal(dm("13").msgs.size, 0, "no DM about missing it either"); assert.ok([...main.msgs.values()].some(m => /^<@13> You didn't answer a call in time/.test(m.content) && !m.components.length));
+	assert.match((await slash("13", "call-dms", "on")).text(), /You'll get a DM/); await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 1);
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask);
+	assert.match((await slash("13", "call-dms", "off")).text(), /still be pinged/); await slash("13", "call-dms", "off");
+	await join("13"); await call("20"); assert.equal(dm("13").msgs.size, 0);
+
+	// blocked DMs don't stop the call
+	ask = find(main, "call-accept"); await press("13", ask.customId, ask); state.dmsBlocked = true; await join("14"); await call("20"); assert.ok(find(main, "call-accept")); await minutes(5);
+	assert.ok([...main.msgs.values()].some(m => /^<@14> You didn't answer/.test(m.content)));
 });

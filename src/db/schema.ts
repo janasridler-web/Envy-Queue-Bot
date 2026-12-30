@@ -3,6 +3,7 @@ import { index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-co
 import { get } from "lodash-es";
 
 import {
+	AwayActivity,
 	Color,
 	DisplayUpdateType,
 	MemberDisplayType,
@@ -43,6 +44,10 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 
 	// Where ready checks go if someone blocks DMs. null = the queue's own channel.
 	readyCheckChannelId: text("ready_check_channel_id").$type<Snowflake>(),
+
+	// The message with the time away form's button
+	awayChannelId: text("away_channel_id").$type<Snowflake>(),
+	awayMessageId: text("away_message_id").$type<Snowflake>(),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -88,6 +93,9 @@ export const QUEUE_TABLE = sqliteTable("queue", ({
 	longQueueSize: integer("long_queue_size").$type<bigint>(),
 	longQueueWaitMinutes: integer("long_queue_wait_minutes").$type<bigint>(),
 	longQueueNote: text("long_queue_note"),
+
+	// Pinged when someone presses "I need hold". null = nobody.
+	holdRoleId: text("hold_role_id").$type<Snowflake>(),
 }),
 (table) => ({
 	unq: unique().on(table.name, table.guildId),
@@ -290,6 +298,7 @@ export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
 	gameChannel: text("game_channel").notNull(),
 	messageChannelId: text("message_channel_id").$type<Snowflake>().notNull(),
 	messageId: text("message_id").$type<Snowflake>(),
+	dmMessageId: text("dm_message_id").$type<Snowflake>(),
 	expiresAt: integer("expires_at").$type<bigint>().notNull(),
 }),
 (table) => ({
@@ -297,6 +306,18 @@ export const ACTIVE_CALL_TABLE = sqliteTable("active_call", ({
 }));
 
 export type DbActiveCall = typeof ACTIVE_CALL_TABLE.$inferSelect;
+
+
+// People who only want to be called in the channel, not by DM
+export const CALL_DM_OFF_TABLE = sqliteTable("call_dm_off", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.userId),
+}));
 
 
 // A player who said they're on the way. Kept for a while for "Put back" and /positions.
@@ -393,6 +414,25 @@ export const MISSED_TABLE = sqliteTable("missed", ({
 }));
 
 export type DbMissed = typeof MISSED_TABLE.$inferSelect;
+
+
+// When people are away for a while. Not related to queues.
+export const AWAY_TABLE = sqliteTable("away", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	username: text("username").notNull(),
+	// YYYY-MM-DD
+	startDate: text("start_date").notNull(), // first day away
+	backDate: text("back_date").notNull(), // first day back
+	activity: text("activity").$type<AwayActivity>().notNull(),
+}),
+(table) => ({
+	guildBackIndex: index("away_guild_id_back_date_index").on(table.guildId, table.backDate),
+}));
+
+export type DbAway = typeof AWAY_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

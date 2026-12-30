@@ -4,6 +4,7 @@ import {
 	ButtonBuilder,
 	ButtonStyle,
 	type GuildTextBasedChannel,
+	roleMention,
 	type Snowflake,
 	userMention,
 	UserSelectMenuBuilder,
@@ -176,10 +177,13 @@ export namespace HoldUtils {
 		}).returning().get();
 		requesterInteractions.set(request.id, inter);
 
+		// A role that has since been deleted would show as "deleted-role", so leave it out
+		const role = queue.holdRoleId && await store.guild.roles.fetch(queue.holdRoleId).catch(() => null);
+
 		try {
 			const message = await channel.send({
 				content:
-					`${userMention(request.userId)} needs someone to hold their spot in ${bold(escapeMarkdown(request.queueName))}!\n` +
+					`${role ? `${roleMention(role.id)} ` : ""}${userMention(request.userId)} needs someone to hold their spot in ${bold(escapeMarkdown(request.queueName))}!\n` +
 					`If you're in a queue, you'll keep your place while you help. Press ${bold("I can hold")} to see which channel to go to. This closes <t:${request.expiresAt / 1000n}:R>.`,
 				components: [
 					new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -187,7 +191,7 @@ export namespace HoldUtils {
 						new ButtonBuilder().setCustomId(`${CANCEL_REQUEST_ID}:${request.id}`).setLabel("Cancel request").setStyle(ButtonStyle.Secondary)
 					),
 				],
-				allowedMentions: { parse: [] },
+				allowedMentions: { parse: [], roles: role ? [role.id] : [] },
 			});
 			db.update(HOLD_REQUEST_TABLE).set({ messageId: message.id }).where(eq(HOLD_REQUEST_TABLE.id, request.id)).run();
 		}

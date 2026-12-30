@@ -1,0 +1,1 @@
+ALTER TABLE `queue` ADD `hold_role_id` text;

@@ -12,6 +12,11 @@ export enum MissedType {
 	ReadyCheck = "ready_check",
 }
 
+export enum AwayActivity {
+	Limited = "limited",
+	Unavailable = "unavailable",
+}
+
 export enum ScheduleCommand {
 	Clear = "clear",
 	Pull = "pull",
@@ -84,4 +89,4 @@ export enum PullMessageDisplayType {
 	Public = "public",
 }
 
-export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime" | "logChannelId" | "logScope" | "holdMinutes" | "maxHolds" | "holdIntervalMinutes" | "readyCheckChannelId">;
+export type GuildStat = keyof Omit<DbGuild, "guildId" | "joinTime" | "lastUpdateTime" | "logChannelId" | "logScope" | "holdMinutes" | "maxHolds" | "holdIntervalMinutes" | "readyCheckChannelId" | "awayChannelId" | "awayMessageId">;

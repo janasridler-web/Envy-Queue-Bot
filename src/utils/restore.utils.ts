@@ -10,11 +10,12 @@ import { MemberUtils } from "./member.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
-const RECENT_MS = 24n * 60n * 60_000n;
+// How long they stay under "Recently removed" on the website
+const RECENT_MS = 2n * 60n * 60_000n;
 
 /** Gives people who were removed their old spot back. */
 export namespace RestoreUtils {
-	/** People the bot removed in the last 24 hours for not answering, newest first. */
+	/** People the bot removed in the last 2 hours for not answering, newest first. */
 	export function getRemoved(store: Store): DbArchivedMember[] {
 		return [...store.dbArchivedMembers().filter(member => member.missed && isRecent(member)).values()]
 			.sort((a, b) => Number(b.archivedTime - a.archivedTime));

@@ -72,7 +72,7 @@ DISCORD_CLIENT_SECRET=your client secret
 - Only people with the **Administrator** permission or added with `/admins add` can use it. That's checked again before every change.
 - With `localhost`, only the computer the bot runs on can open it. Anywhere else, the address has to start with `https://`. The port comes from `PORT` if the host sets it.
 - Calls made on the website are answered there, under "On their way" and in the change log.
-- People the bot removed for not answering can be restored to their old spot for 24 hours.
+- People the bot removed for not answering can be restored to their old spot for 2 hours.
 - **People** shows everything about one person: their queues, missed calls and activity checks, holds, and absences.
 - **Absences** shows who's away on a calendar, and has the setting for the form's channel. People still change their own absences in Discord with `/away list`.
 - **Access** has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.

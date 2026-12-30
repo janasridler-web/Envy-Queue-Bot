@@ -746,7 +746,10 @@ test("website: move, remove, undo, and restore people the bot removed", async ()
 	state.gone.add("13");
 	assert.match((await siteAct(session, { type: "restore", archivedId: site.queues[0].removed.find((p: any) => p.name === "Name13").id })).error, /no longer in the server/);
 	await onBoard("11", "leave"); assert.match((await siteAct(session, { type: "restore", archivedId: eleven })).error, /can't be restored/, "not someone who left");
-	await minutes(24 * 60); assert.equal((await getState(session)).queues[0].removed.length, 0);
+	const listed = site.queues[0].removed.find((p: any) => p.name === "Name10").id;
+	await minutes(110); assert.ok((await getState(session)).queues[0].removed.some((p: any) => p.id === listed), "still listed before 2 hours");
+	await minutes(15); assert.equal((await getState(session)).queues[0].removed.some((p: any) => p.id === listed), false);
+	assert.match((await siteAct(session, { type: "restore", archivedId: listed })).error, /can't be restored/, "not after 2 hours");
 });
 
 test("website: queue and bot settings", async () => {

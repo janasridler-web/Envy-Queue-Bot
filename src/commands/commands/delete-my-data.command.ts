@@ -14,6 +14,7 @@ import {
 	HOLD_TABLE,
 	MEMBER_TABLE,
 	MISSED_TABLE,
+	PERSON_LOG_TABLE,
 	PRIORITIZED_TABLE,
 	READY_CHECK_TABLE,
 	WHITELISTED_TABLE,
@@ -67,6 +68,7 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 			db.delete(MISSED_TABLE).where(eq(MISSED_TABLE.userId, userId)).run();
 			db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.userId, userId)).run();
 			db.delete(HOLD_REQUEST_TABLE).where(eq(HOLD_REQUEST_TABLE.userId, userId)).run();
+			db.delete(PERSON_LOG_TABLE).where(or(eq(PERSON_LOG_TABLE.userId, userId), eq(PERSON_LOG_TABLE.otherId, userId))).run();
 			db.delete(WEBSITE_LOG_TABLE).where(eq(WEBSITE_LOG_TABLE.userId, userId)).run();
 			db.delete(HOLD_TABLE).where(or(eq(HOLD_TABLE.userId, userId), eq(HOLD_TABLE.coveredUserId, userId))).run();
 			db.delete(ADMIN_TABLE).where(and(eq(ADMIN_TABLE.subjectId, userId), eq(ADMIN_TABLE.isRole, false))).run();

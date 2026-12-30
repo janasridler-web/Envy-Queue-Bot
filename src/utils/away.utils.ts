@@ -20,6 +20,7 @@ import { AwayActivity } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction, SlashInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { AwayDateUtils } from "./away-date.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
 const MAX_ENTRIES = 5; // one row of buttons each
@@ -115,6 +116,7 @@ export namespace AwayUtils {
 		};
 		if (values.id) db.update(AWAY_TABLE).set(saved).where(eq(AWAY_TABLE.id, values.id)).run();
 		else db.insert(AWAY_TABLE).values(saved).run();
+		PersonLogUtils.add(inter.guildId, inter.user.id, `${values.id ? "Changed" : "Added"} an absence: ${AwayDateUtils.format(start)}, back ${AwayDateUtils.format(back)}`);
 		db.delete(AWAY_TABLE).where(lte(AWAY_TABLE.backDate, AwayDateUtils.addDays(AwayDateUtils.today(), -KEEP_DAYS))).run();
 
 		await inter.respond(
@@ -160,7 +162,10 @@ export namespace AwayUtils {
 
 	export async function cancel(inter: ButtonInteraction, id: bigint) {
 		const away = getOwn(inter, id);
-		if (away) db.delete(AWAY_TABLE).where(eq(AWAY_TABLE.id, id)).run();
+		if (away) {
+			db.delete(AWAY_TABLE).where(eq(AWAY_TABLE.id, id)).run();
+			PersonLogUtils.add(inter.guildId, inter.user.id, `Cancelled an absence: ${AwayDateUtils.format(away.startDate)}, back ${AwayDateUtils.format(away.backDate)}`);
+		}
 		const mine = getMine(inter.guildId, inter.user.id);
 		await inter.update({ ...mine, content: `${away ? `Cancelled ${describeDates(away.startDate, away.backDate)}.` : "This was already cancelled."}\n\n${mine.content}` });
 	}

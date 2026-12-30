@@ -148,7 +148,7 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE, schema.WEBSITE_LOG_TABLE, schema.QUEUE_EVENT_TABLE, schema.BLACKLISTED_TABLE, schema.WHITELISTED_TABLE, schema.ADMIN_TABLE]) db.delete(table).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE, schema.WEBSITE_LOG_TABLE, schema.QUEUE_EVENT_TABLE, schema.PERSON_LOG_TABLE, schema.BLACKLISTED_TABLE, schema.WHITELISTED_TABLE, schema.ADMIN_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
 	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
 	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false; state.gone.clear();
@@ -975,4 +975,82 @@ test("website: statistics count joins and how calls end", async () => {
 	assert.deepEqual([(await get(7)).queues[0].joined, (await get(30)).queues[0].joined, (await get(5)).days], [0, 3, 7]);
 	mock.timers.tick(83 * 24 * 60 * 60_000); await join("13");
 	assert.equal(db.select().from(schema.QUEUE_EVENT_TABLE).all().length, 1, "older than 90 days is deleted");
+});
+
+test("website: what a person did in the last 24 hours", async () => {
+	let { session } = await logIn("1");
+	const logOf = async (u: string): Promise<string[]> => (await getPage(session, `person?id=${u}`)).log.map((entry: any) => entry.what);
+	const accept = () => press("10", find(main, "call-accept").customId, find(main, "call-accept"));
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 5n }).run();
+	await join("10"); await join("11"); await join("11");
+	assert.deepEqual(await logOf("11"), ["Joined Duskmanders"], "joining again isn't a new entry");
+
+	// calls
+	await call("20"); await accept();
+	await siteAct(session, { type: "putBack", acceptedId: (await getState(session)).queues[0].onTheWay[0].id });
+	await call("20"); await onBoard("20", "cancel-call");
+	await slash("10", "call-dms", "off");
+	assert.deepEqual(await logOf("10"), [
+		"Turned DMs for calls off",
+		"Kept their spot in Duskmanders. The call was cancelled by Name20",
+		"Was called for Duskmanders by Name20",
+		"Was put back in their old spot in Duskmanders by Name1",
+		"Accepted the call for Duskmanders and went to channel ch-20",
+		"Was called for Duskmanders by Name20",
+		"Joined Duskmanders",
+	]);
+	assert.deepEqual(await logOf("20"), ["Called Name10 for Duskmanders", "Called Name10 for Duskmanders"]);
+
+	// removed and restored by an admin, whose own page has it too
+	const [, eleven] = (await getState(session)).queues[0].people;
+	const removed = await siteAct(session, { type: "remove", memberId: eleven.id }); await siteAct(session, removed.undo);
+	assert.deepEqual((await logOf("11")).slice(0, 2), ["Was restored to number 2 in Duskmanders by Name1", "Was removed from Duskmanders by Name1"]);
+	assert.deepEqual((await logOf("1")).slice(0, 2), ["On the website: restored Name11 to number 2 in Duskmanders", "On the website: removed Name11 from Duskmanders"]);
+	await slash("1", "afk", "statistics"); assert.equal((await logOf("1"))[0], "Used /afk statistics");
+	await slash("11", "afk", "statistics"); assert.equal((await logOf("11")).some(what => what.includes("/afk")), false, "they aren't an admin");
+
+	// holds
+	const hold = () => handle(interaction("11", "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member("30").user } }));
+	await hold(); await siteAct(session, { type: "extendHold", userId: "11" }); await press("11", "hold-end");
+	await hold(); await minutes(31);
+	await hold(); await onBoard("11", "leave");
+	const log = await logOf("11");
+	assert.deepEqual(log.slice(0, log.indexOf("Was restored to number 2 in Duskmanders by Name1")).sort(), [
+		"Ended their hold", "Hold ended, because they're not in a queue any more", "Hold ran out", "Left Duskmanders",
+		"Started a hold for Name30", "Started a hold for Name30", "Started a hold for Name30", "Was given 30 more minutes for their hold by Name1",
+	]);
+
+	// activity checks and missed calls
+	await join("12"); db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 30n, readyCheckAttempts: 2n }).run();
+	await minutes(31); await press("12", find(dm("12"), "ready-here").customId, find(dm("12"), "ready-here"));
+	await minutes(31); await minutes(11); await minutes(11);
+	assert.deepEqual(await logOf("12"), [
+		"Missed 2 activity checks and was removed from Duskmanders", "Was sent an activity check (2 of 2)", "Was sent an activity check (1 of 2)",
+		"Answered the activity check", "Was sent an activity check (1 of 2)", "Joined Duskmanders",
+	]);
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null }).run();
+	await join("13"); await call("20"); await minutes(6);
+	assert.deepEqual((await logOf("13")).slice(0, 2), ["Missed the call for Duskmanders and was removed", "Was called for Duskmanders by Name20"]);
+
+	// only for 24 hours
+	await minutes(23 * 60); assert.ok((await logOf("13")).length);
+	await minutes(2 * 60); ({ session } = await logIn("1"));
+	assert.deepEqual([await logOf("13"), db.select().from(schema.PERSON_LOG_TABLE).all().length], [[], 0], "deleted, not just hidden");
+});
+
+test("website: who misses the most, like /afk statistics", async () => {
+	const { session } = await logIn("1");
+	const get = (days = 7) => getPage(session, `statistics?days=${days}`);
+	assert.deepEqual([(await get()).missedCalls, (await get()).missedChecks], [{ days: 7, people: [] }, { days: 30, people: [] }]);
+	const now = BigInt(Date.now()), day = 86_400_000n;
+	const miss = (userId: string, type: string, daysAgo: bigint) => db.insert(schema.MISSED_TABLE).values({ guildId: G, userId, type: type as any, queueNames: "Duskmanders", time: now - daysAgo * day }).run();
+	const { MissedType } = await import("../src/types/db.types.ts");
+	for (const days of [1n, 20n, 200n]) miss("10", MissedType.Call, days);
+	miss("11", MissedType.Call, 2n); miss("11", MissedType.Call, 3n);
+	miss("12", MissedType.ReadyCheck, 5n); miss("12", MissedType.ReadyCheck, 40n);
+	const stats = await get(90);
+	assert.deepEqual(stats.missedCalls.people, [{ user: "10", name: "Name10", recent: 1, total: 3 }, { user: "11", name: "Name11", recent: 2, total: 2 }]);
+	assert.deepEqual(stats.missedChecks.people, [{ user: "12", name: "Name12", total: 1 }]);
+	for (let i = 40; i < 60; i++) miss(String(i), MissedType.Call, 1n);
+	assert.equal((await get()).missedCalls.people.length, 15);
 });

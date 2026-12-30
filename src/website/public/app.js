@@ -148,7 +148,7 @@ function render() {
 	const focused = document.activeElement?.dataset?.key;
 	const caret = document.activeElement?.selectionStart;
 	const { scrollX, scrollY } = window;
-	const getScrollable = () => [...app.querySelectorAll(".away-list, .scroll-x")];
+	const getScrollable = () => [...app.querySelectorAll(".away-list, .scroll-x, .scroll-y")];
 	const scrolled = getScrollable().map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }));
 	app.className = view === "away" && !loggedOut ? "fit" : "";
 	if (loggedOut) app.replaceChildren(loginPage());
@@ -407,6 +407,13 @@ function personPage() {
 			h("span", {}, "Holding for ", h("b", {}, hold.covering), `, ${duration(hold.left)} left`),
 			h("div", {}, holdButtons(person.user))),
 		h("div", { class: "cards" },
+			h("section", { class: "card" },
+				h("h2", {}, "Last 24 hours"),
+				person.log.length > 1 && h("p", { class: "muted small" }, `${person.log.length} actions, newest first`),
+				person.log.length
+					? h("ul", { class: "scroll-y", tabindex: 0, "aria-label": "What they did with the bot in the last 24 hours" }, person.log.map(entry => h("li", {},
+						h("span", {}, entry.what), h("time", { class: "muted small", datetime: new Date(entry.time).toISOString() }, dateTime(entry.time)))))
+					: h("p", { class: "muted" }, "Nothing with the bot.")),
 			card("Queues", person.queues, "Not in any queue.", queue => [
 				h("b", {}, `${queue.name}, number ${queue.position}`),
 				h("span", { class: "muted small" }, `Waiting ${duration(queue.wait)}${queue.priority ? ", has priority" : ""}`),
@@ -688,7 +695,7 @@ function statisticsPage() {
 		h("div", {}, h("h1", {}, "Statistics"), h("p", { class: "muted" }, statistics?.since ? `Counted since ${new Date(statistics.since).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}` : "How the queues are doing")),
 		h("div", { class: "tabs", role: "group", "aria-label": "Period" }, [7, 30, 90].map(period)));
 	if (!statistics) return h("main", {}, top, h("p", { class: "muted" }, "Loading..."));
-	if (!statistics.since) return h("main", {}, top, h("p", {}, "Nothing has been counted yet. This fills in as people join queues and get called."));
+	if (!statistics.since) return h("main", {}, top, h("p", { class: "nothing-yet" }, "Nothing has been counted yet. This fills in as people join queues and get called."), mostMissed());
 
 	const sum = key => statistics.queues.reduce((total, queue) => total + queue[key], 0);
 	const calls = queue => queue.accepted + queue.declined + queue.missed;
@@ -711,8 +718,24 @@ function statisticsPage() {
 					h("td", {}, queue.missed ? `${queue.missed} (${percent(queue.missed, calls(queue))})` : "0")
 				)))
 			))),
-		busyTimes()
+		busyTimes(),
+		mostMissed()
 	);
+}
+
+/** The same lists as /afk statistics. They don't change with the period at the top. */
+function mostMissed() {
+	const { missedCalls, missedChecks } = statistics;
+	const list = (title, hint, people, empty, describe) => h("section", { class: "card" },
+		h("h2", {}, title),
+		h("p", { class: "muted small" }, hint),
+		people.length
+			? h("ol", { class: "ranking" }, people.map((row, index) => h("li", {}, h("span", { class: "muted" }, `${index + 1}`), personLink(row), h("span", {}, describe(row)))))
+			: h("p", { class: "none" }, empty));
+	return h("div", { class: "cards" },
+		list("Who misses the most calls", "Of all time", missedCalls.people, "Nobody has missed a call.",
+			row => `${row.total} in total, ${row.recent} in ${missedCalls.days} days`),
+		list("Who misses the most activity checks", `Last ${missedChecks.days} days`, missedChecks.people, "Nobody has missed an activity check.", row => String(row.total)));
 }
 
 /** How many people joined at each hour of the week, in the viewer's own timezone. */

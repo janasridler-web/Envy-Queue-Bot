@@ -3,6 +3,7 @@ import { and, eq, isNull, or } from "drizzle-orm";
 import { compact, isNil, omitBy } from "lodash-es";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
+import { PersonLogUtils } from "../utils/person-log.utils.ts";
 
 import { type GuildStat, MemberRemovalReason, type Scope } from "../types/db.types.ts";
 import type { AnyInteraction, ButtonInteraction, SlashInteraction } from "../types/interaction.types.ts";
@@ -61,12 +62,15 @@ import {
  */
 export class Store {
 	public inter: ButtonInteraction | SlashInteraction;
+	// Who is using the bot. Not set when the bot does something by itself.
+	public actorId?: Snowflake;
 
 	constructor(
 		public guild: Guild,
 		inter?: AnyInteraction,
 	) {
 		this.inter = inter as ButtonInteraction | SlashInteraction;
+		this.actorId = inter?.user?.id;
 	}
 
 	// ====================================================================
@@ -482,11 +486,13 @@ export class Store {
 
 	deleteQueue(by: { id: bigint }) {
     const cond = this.createCondition(QUEUE_TABLE, by);
+    const members = this.dbMembers().filter(member => member.queueId === by.id);
     const deletedQueue = db.delete(QUEUE_TABLE)
         .where(cond).returning().get();
 
     if (deletedQueue) {
         CallNextUtils.cancelCall(this, deletedQueue.id);
+        members.forEach(({ userId }) => PersonLogUtils.addWithActor(this, userId, `Lost their spot in ${deletedQueue.name}, which was deleted`));
     }
 
     return deletedQueue;

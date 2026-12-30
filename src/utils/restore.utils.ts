@@ -7,6 +7,7 @@ import type { Store } from "../db/store.ts";
 import { MemberRemovalReason } from "../types/db.types.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
@@ -47,6 +48,7 @@ export namespace RestoreUtils {
 		DisplayUtils.requestDisplayUpdate({ store, queueId: queue.id });
 
 		const position = getPosition(store, queue, archived.userId);
+		PersonLogUtils.addWithActor(store, archived.userId, `Was restored to number ${position} in ${queue.name}`);
 		await MemberUtils.modifyMemberRoles(store, archived.userId, queue.roleInQueueId, "add").catch(() => null);
 		// They were told they'd been removed, so tell them this too
 		if (archived.missed) await tell(store, queue, jsMember, position);

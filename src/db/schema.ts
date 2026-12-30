@@ -477,3 +477,18 @@ export const WEBSITE_LOG_TABLE = sqliteTable("website_log", ({
 (table) => ({
 	guildTimeIndex: index("website_log_guild_id_time_index").on(table.guildId, table.time),
 }));
+
+// What each person did with the bot, and what happened to them. Only kept for 24 hours.
+export const PERSON_LOG_TABLE = sqliteTable("person_log", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	text: text("text").notNull(),
+	otherId: text("other_id").$type<Snowflake>(), // someone else who was involved
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	guildUserIndex: index("person_log_guild_id_user_id_index").on(table.guildId, table.userId),
+	timeIndex: index("person_log_time_index").on(table.time),
+}));

@@ -78,6 +78,13 @@
       "when": 1798568282293,
       "tag": "0010_website_statistics",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798659950529,
+      "tag": "0011_person_log",
+      "breakpoints": true
     }
   ]
 }

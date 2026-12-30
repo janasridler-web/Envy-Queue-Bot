@@ -6,6 +6,7 @@ import type { Handler } from "../types/handler.types.ts";
 import type { BaseInteraction, SlashInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "../utils/admin.utils.ts";
 import { InteractionUtils } from "../utils/interaction.utils.ts";
+import { PersonLogUtils } from "../utils/person-log.utils.ts";
 import { ReadyCheckUtils } from "../utils/ready-check.utils.ts";
 import { Parser } from "../utils/message-utils/parser.ts";
 
@@ -36,6 +37,10 @@ export class CommandHandler implements Handler {
 
 			incrementGuildStat(this.inter.guildId, "commandsReceived");
 			ReadyCheckUtils.markActive(this.inter.store, this.inter.user.id);
+			if (command.adminOnly) {
+				this.inter.store.dbGuild(); // make sure the row exists
+				PersonLogUtils.add(this.inter.guildId, this.inter.user.id, `Used /${this.inter.commandName}${subcommandName ? ` ${subcommandName}` : ""}`);
+			}
 			await (command as any)[fullCommandName](this.inter);
 		}
 		else {

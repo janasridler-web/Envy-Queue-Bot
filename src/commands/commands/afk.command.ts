@@ -6,9 +6,7 @@ import type { SlashInteraction } from "../../types/interaction.types.ts";
 import { StatisticsUtils } from "../../utils/statistics.utils.ts";
 import { escapeMarkdown } from "../../utils/string.utils.ts";
 
-const TOP = 15;
-const CALL_DAYS = 7n;
-const CHECK_DAYS = 30n;
+const { TOP, TOP_CALL_DAYS, TOP_CHECK_DAYS } = StatisticsUtils;
 
 export class AfkCommand extends AdminCommand {
 	static readonly ID = "afk";
@@ -28,16 +26,16 @@ export class AfkCommand extends AdminCommand {
 
 	static async afk_statistics(inter: SlashInteraction) {
 		const { store } = inter;
-		const calls = StatisticsUtils.getTopMissedCalls(store.guild.id, TOP, CALL_DAYS);
-		const checks = StatisticsUtils.getTopMissedChecks(store.guild.id, TOP, CHECK_DAYS);
+		const calls = StatisticsUtils.getTopMissedCalls(store.guild.id, TOP, TOP_CALL_DAYS);
+		const checks = StatisticsUtils.getTopMissedChecks(store.guild.id, TOP, TOP_CHECK_DAYS);
 
 		await inter.respond({
 			embeds: [
 				new EmbedBuilder()
 					.setTitle("Missed calls")
-					.setDescription(await AfkCommand.describe(store, calls, row => `${row.recent} in the last ${CALL_DAYS} days, ${row.total} all time`)),
+					.setDescription(await AfkCommand.describe(store, calls, row => `${row.recent} in the last ${TOP_CALL_DAYS} days, ${row.total} all time`)),
 				new EmbedBuilder()
-					.setTitle(`Missed activity checks, last ${CHECK_DAYS} days`)
+					.setTitle(`Missed activity checks, last ${TOP_CHECK_DAYS} days`)
 					.setDescription(await AfkCommand.describe(store, checks, row => `${row.total}`)),
 			],
 		});

@@ -43,6 +43,7 @@ export async function runAction(guild: Guild, admin: GuildMember, body: Record<s
 	if (!Object.hasOwn(ACTIONS, body?.type)) throw new ActionError("I don't know how to do that.");
 	const store = new Store(guild);
 	store.dbGuild(); // make sure the row exists
+	store.actorId = admin.id;
 	try {
 		return await ACTIONS[body.type]({ guild, store, admin, body });
 	}

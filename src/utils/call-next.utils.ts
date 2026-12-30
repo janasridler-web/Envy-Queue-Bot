@@ -25,6 +25,7 @@ import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { ReadyCheckUtils } from "./ready-check.utils.ts";
 import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queueMention } from "./string.utils.ts";
@@ -133,6 +134,9 @@ export namespace CallNextUtils {
 			expiresAt: BigInt(Date.now()) + queue.callTimeoutMinutes * MINUTE_MS,
 		}).returning().get();
 		if (inter) leaderInteractions.set(call.id, inter);
+		PersonLogUtils.add(store.guild.id, call.userId, `Was called for ${queue.name} by {other}`, caller.id);
+		// Calls from the website are in the change log already
+		if (inter) PersonLogUtils.add(store.guild.id, caller.id, `Called {other} for ${queue.name}`, call.userId);
 
 		try {
 			const message = await channel.send({
@@ -174,12 +178,13 @@ export namespace CallNextUtils {
 	}
 
 	export function setDms(store: Store, userId: Snowflake, on: boolean) {
+		store.dbGuild(); // make sure the row exists
+		PersonLogUtils.add(store.guild.id, userId, `Turned DMs for calls ${on ? "on" : "off"}`);
 		if (on) {
 			db.delete(CALL_DM_OFF_TABLE)
 				.where(and(eq(CALL_DM_OFF_TABLE.guildId, store.guild.id), eq(CALL_DM_OFF_TABLE.userId, userId))).run();
 		}
 		else {
-			store.dbGuild(); // make sure the row exists
 			db.insert(CALL_DM_OFF_TABLE).values({ guildId: store.guild.id, userId }).onConflictDoNothing().run();
 		}
 	}
@@ -279,11 +284,15 @@ export namespace CallNextUtils {
 		if (queue && member) {
 			if (accepted) StatisticsUtils.recordEvent(queue, QueueEvent.Accepted, member.joinTime);
 			else StatisticsUtils.recordEvent(queue, QueueEvent.Declined);
+			PersonLogUtils.add(store.guild.id, call.userId, accepted
+				? `Accepted the call for ${queue.name} and went to channel ${call.gameChannel}`
+				: `Couldn't make the call for ${queue.name} and was removed`);
 			await MemberUtils.deleteMembers({
 				store,
 				queues: [queue],
 				reason: MemberRemovalReason.Left,
 				by: { userId: call.userId },
+				skipPersonLog: true,
 			});
 		}
 		await deleteCallMessage(store, call);
@@ -310,8 +319,10 @@ export namespace CallNextUtils {
 					by: { userId: call.userId },
 					force: true,
 					quiet: true,
+					skipPersonLog: true,
 				});
 				StatisticsUtils.recordEvent(queue, QueueEvent.Missed);
+				PersonLogUtils.add(guildId, call.userId, `Missed the call for ${queue.name} and was removed`);
 				await StatisticsUtils.recordMissed(store, MissedType.Call, call.userId, [queue], call.calledBy);
 				await tellMissed(store, call);
 			}
@@ -390,6 +401,7 @@ export namespace CallNextUtils {
 
 		const call = claim(store.guild.id, active.id);
 		leaderInteractions.delete(call.id);
+		PersonLogUtils.add(store.guild.id, call.userId, `Kept their spot in ${queue.name}. The call was cancelled by {other}`, cancelledBy.id);
 		DisplayUtils.requestDisplayUpdate({ store: new Store(store.guild), queueId: queue.id });
 
 		const channel = await store.jsChannel(call.messageChannelId) as GuildTextBasedChannel;
@@ -415,6 +427,7 @@ export namespace CallNextUtils {
 
 	export async function putBack(inter: ButtonInteraction, acceptedId: bigint) {
 		const store = new Store(inter.guild);
+		store.actorId = inter.user.id;
 		const where = and(eq(ACCEPTED_CALL_TABLE.guildId, store.guild.id), eq(ACCEPTED_CALL_TABLE.id, acceptedId));
 		const accepted = db.select().from(ACCEPTED_CALL_TABLE).where(where).get();
 		if (!accepted) {
@@ -465,7 +478,9 @@ export namespace CallNextUtils {
 			confirmedTime: BigInt(Date.now()),
 		});
 		DisplayUtils.requestDisplayUpdate({ store, queueId: accepted.queueId });
-		return store.dbQueues().get(accepted.queueId);
+		const queue = store.dbQueues().get(accepted.queueId);
+		PersonLogUtils.addWithActor(store, accepted.userId, `Was put back in their old spot in ${queue.name}`);
+		return queue;
 	}
 
 	async function finishPutBack(store: Store, queue: DbQueue, accepted: DbAcceptedCall) {

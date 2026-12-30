@@ -16,6 +16,11 @@ const DAY_MS = 24n * HOUR_MS;
 export namespace StatisticsUtils {
 	export const KEEP_EVENT_DAYS = 90n;
 
+	// For the lists of who misses the most, in /afk statistics and on the website
+	export const TOP = 15;
+	export const TOP_CALL_DAYS = 7n;
+	export const TOP_CHECK_DAYS = 30n;
+
 	/** `joinTime` is when they joined the queue, for people who are going to a party. */
 	export function recordEvent(queue: DbQueue, type: QueueEvent, joinTime?: bigint) {
 		const now = BigInt(Date.now());

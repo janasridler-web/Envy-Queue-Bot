@@ -81,7 +81,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .card { min-width: 0; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .card ul { margin-top: 10px; }
-.card li { padding: 11px 0; border-top: 1px solid var(--line); }
+.card li, .ranking li { padding: 11px 0; border-top: 1px solid var(--line); }
 .card li, .card li > div:first-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .card li b { font-weight: 600; }
 .card .with-buttons { flex-direction: row; justify-content: space-between; align-items: center; gap: 12px; }
@@ -90,6 +90,13 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .row-buttons button { padding: 0 12px; font-size: 15px; }
 .card .none { margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--line); }
 .top .tabs { flex: none; }
+.card .scroll-y { max-height: 460px; overflow: auto; }
+.ranking { margin-top: 10px; }
+.card .ranking li { flex-direction: row; align-items: baseline; gap: 10px; }
+.ranking li > :first-child { flex: none; min-width: 22px; }
+.ranking .link { flex: 1; min-width: 0; }
+.ranking li > :last-child { flex: none; }
+.nothing-yet { margin-bottom: 18px; }
 .queue-tabs { margin-bottom: 18px; }
 .found { max-width: 560px; display: flex; flex-direction: column; gap: 6px; }
 .found button { width: 100%; padding: 8px 16px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }

@@ -144,22 +144,24 @@ function showToast(message, undo) {
 // ====================================================================
 
 function render() {
-	// The page is redrawn when something changes, so remember where the keyboard was
+	// The page is redrawn when something changes, so remember where the keyboard was and how far everything was scrolled
 	const focused = document.activeElement?.dataset?.key;
 	const caret = document.activeElement?.selectionStart;
-	const listScroll = app.querySelector(".away-list")?.scrollTop;
+	const { scrollX, scrollY } = window;
+	const getScrollable = () => [...app.querySelectorAll(".away-list, .scroll-x")];
+	const scrolled = getScrollable().map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }));
 	app.className = view === "away" && !loggedOut ? "fit" : "";
 	if (loggedOut) app.replaceChildren(loginPage());
 	else if (state) app.replaceChildren(...page());
 	else if (offline) app.replaceChildren(h("p", { class: "loading" }, "I can't reach the bot. Check that it's running."));
-	const list = app.querySelector(".away-list");
-	if (list && listScroll) list.scrollTop = listScroll;
 	if (focused) {
 		const element = app.querySelector(`[data-key="${CSS.escape(focused)}"]`);
-		element?.focus();
+		element?.focus({ preventScroll: true }); // otherwise the page jumps to it
 		if (caret !== undefined && caret !== null && element?.type === "search") element.setSelectionRange(caret, caret);
 	}
 	fitLanes();
+	getScrollable().forEach((element, index) => Object.assign(element, scrolled[index]));
+	window.scrollTo(scrollX, scrollY);
 }
 
 function loginPage() {

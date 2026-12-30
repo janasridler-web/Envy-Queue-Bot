@@ -27,6 +27,7 @@ old.exec("DELETE FROM member");
 old.close();
 
 mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+const { Role } = await import("discord.js");
 const { CLIENT } = await import("../src/client/client.ts");
 const { ClientHandler } = await import("../src/handlers/client.handler.ts");
 const { COMMANDS } = await import("../src/commands/commands.loader.ts");
@@ -45,14 +46,14 @@ const { HoldUtils } = await import("../src/utils/hold.utils.ts");
 const json = (value: any) => JSON.parse(JSON.stringify(value));
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 let nextId = 5000;
-const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false };
+const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false, gone: new Set<string>() };
 const privates: any[] = [];
 
 function makeChannel(id: string) {
 	const msgs = new Map<string, any>();
 	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
 	const channel: any = {
-		id, msgs, guild: null, permissionsFor: () => ({ has: () => !state.cannotPing }),
+		id, msgs, guild: null, type: 0, name: `channel-${id}`, permissionsFor: () => ({ has: () => !state.cannotPing }), isSendable: () => true,
 		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
 		messages: {
 			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
@@ -82,14 +83,24 @@ const member = (u: string) => {
 	}
 	return members.get(u);
 };
+const VIP = "700000000000000001";
+const role = (id: string, name: string) => Object.defineProperties(Object.create(Role.prototype), { id: { value: id }, name: { value: name }, managed: { value: false } });
 const guild: any = {
 	id: G, name: "Envy",
-	channels: { cache: new Map(Object.entries(channels)), fetch: async (id: string) => channels[id] ?? null },
-	members: { fetch: async (u: string) => member(u), fetchMe: async () => member("0") },
-	roles: { fetch: async (id: string) => state.roles.has(id) ? { id } : null },
+	channels: { cache: new Map([...Object.entries(channels), ["61", { id: "61", type: 2, name: "Party 1" }]]), fetch: async (id: string) => channels[id] ?? null },
+	members: {
+		fetch: async (u: any) => {
+			const id = u.user ?? u;
+			if (state.gone.has(id)) throw Object.assign(new Error("Unknown Member"), { status: 404 });
+			return member(id);
+		}, fetchMe: async () => member("0"),
+		search: async ({ query }: any) => new Map([...members].filter(([, m]) => m.user.username.startsWith(query) || m.displayName.startsWith(query))),
+	},
+	roles: { cache: new Map([[G, { id: G, name: "@everyone" }], ["70", role("70", "Hold helpers")], [VIP, role(VIP, "Elite")]]), fetch: async (id: string) => state.roles.has(id) ? { id } : null },
 };
-main.guild = guild;
+for (const channel of [main, checks, log]) channel.guild = guild;
 (CLIENT.guilds as any).fetch = async () => guild;
+CLIENT.guilds.cache.set(G, guild);
 
 function interaction(u: string, kind: string, extra: any) {
 	const i: any = {
@@ -137,10 +148,10 @@ const minutes = async (n: number) => { mock.timers.tick(n * 60_000); await Waitl
 const redraw = () => settle(1700); // displays are updated at most every 1.5 seconds
 
 test.beforeEach(async () => {
-	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE]) db.delete(table).run();
+	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE, schema.WEBSITE_LOG_TABLE, schema.QUEUE_EVENT_TABLE, schema.BLACKLISTED_TABLE, schema.WHITELISTED_TABLE, schema.ADMIN_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
 	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null }).run();
-	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false;
+	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false; state.gone.clear();
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
 	await redraw();
@@ -599,4 +610,366 @@ test("calls are also sent by DM and can be answered there, unless someone turns 
 	// blocked DMs don't stop the call
 	ask = find(main, "call-accept"); await press("13", ask.customId, ask); state.dmsBlocked = true; await join("14"); await call("20"); assert.ok(find(main, "call-accept")); await minutes(5);
 	assert.ok([...main.msgs.values()].some(m => /^<@14> You didn't answer/.test(m.content)));
+});
+
+// ====================================================================
+//                             The website
+// ====================================================================
+
+const SITE = "http://localhost:39871";
+process.env.CLIENT_ID = "1234";
+process.env.WEBSITE_URL = SITE;
+process.env.DISCORD_CLIENT_SECRET = "secret";
+const { Website } = await import("../src/website/server.ts");
+const siteServer = Website.start();
+test.after(() => { siteServer.close(); });
+
+// Stands in for Discord's login. The code is the id of whoever is logging in.
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (url: any, options: any) => {
+	if (String(url).endsWith("/oauth2/token")) {
+		assert.equal(options.body.get("redirect_uri"), `${SITE}/auth/callback`);
+		return Response.json({ access_token: options.body.get("code") });
+	}
+	if (String(url).endsWith("/users/@me")) return Response.json({ id: options.headers.Authorization.split(" ")[1] });
+	return realFetch(url, options);
+}) as any;
+
+async function logIn(u: string) {
+	const start = await fetch(`${SITE}/login`, { redirect: "manual" });
+	const cookie = start.headers.get("set-cookie").split(";")[0];
+	const loginState = new URL(start.headers.get("location")).searchParams.get("state");
+	const done = await fetch(`${SITE}/auth/callback?code=${u}&state=${loginState}`, { redirect: "manual", headers: { cookie } });
+	const session = done.headers.getSetCookie().find(value => value.startsWith("session="))?.split(";")[0];
+	return { session, location: done.headers.get("location") };
+}
+const getState = async (session: string): Promise<any> => (await fetch(`${SITE}/api/state`, { headers: { cookie: session ?? "" } })).json();
+async function siteAct(session: string, body: any, origin = SITE): Promise<any> {
+	const response = await fetch(`${SITE}/api/action`, { method: "POST", headers: { cookie: session ?? "", origin }, body: JSON.stringify(body) });
+	const result = { status: response.status, ...await response.json() as any };
+	await settle();
+	return result;
+}
+
+test("website: only admins get in, and only while they're admins", async () => {
+	assert.equal((await fetch(`${SITE}/`)).status, 200);
+	assert.equal((await fetch(`${SITE}/api/state`)).status, 401);
+	assert.equal((await siteAct(null, { type: "addQueue", name: "Nope" })).status, 401);
+	assert.deepEqual(await logIn("30"), { session: undefined, location: "/?problem=access" });
+	// A login has to be finished in the browser that started it
+	const start = await fetch(`${SITE}/login`, { redirect: "manual" });
+	const loginState = new URL(start.headers.get("location")).searchParams.get("state");
+	const stolen = await fetch(`${SITE}/auth/callback?code=1&state=${loginState}`, { redirect: "manual" });
+	assert.equal(stolen.headers.get("location"), "/?problem=login");
+
+	const { session, location } = await logIn("1");
+	assert.equal(location, "/");
+	assert.equal((await getState(session)).me, "Name1");
+	assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" }, "https://elsewhere.example")).status, 403);
+	assert.equal((await siteAct(session, { type: "constructor" })).status, 400);
+
+	state.admins.delete("1");
+	try {
+		assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" })).status, 401);
+	}
+	finally {
+		state.admins.add("1");
+	}
+	assert.equal((await fetch(`${SITE}/api/state`, { headers: { cookie: session } })).status, 401, "logged out for good");
+	assert.equal(new Store(guild).dbQueues().size, 2);
+});
+
+test("website: calling someone, and seeing the answer there instead of in Discord", async () => {
+	const { session } = await logIn("1");
+	await join("10"); await join("11"); await join("12");
+	let queue = (await getState(session)).queues[0];
+	assert.deepEqual(queue.people.map((p: any) => [p.name, p.tag]), [["Name10", "user_10"], ["Name11", "user_11"], ["Name12", "user_12"]]);
+	const callIt = (channel: string, memberId = queue.next.id) => siteAct(session, { type: "call", queueId: "1", memberId, channel });
+	assert.match((await callIt(" ")).error, /Add the channel/);
+	assert.match((await callIt("7", queue.people[1].id)).error, /Name10 is next now/);
+	assert.equal((await callIt("7")).message, "Called Name10");
+	assert.match((await callIt("7")).error, /already been called/);
+	const ping = find(main, "call-accept");
+	assert.match(ping.content, /<@10> A spot is available[^]*Called by: <@1>/); assert.doesNotMatch(ping.content, /channel 7/);
+	assert.ok(find(dm("10"), "call-accept"));
+
+	const before = main.msgs.size;
+	await press("10", ping.customId, ping);
+	assert.ok(main.msgs.size < before, "nothing about the answer is posted");
+	const site = await getState(session); queue = site.queues[0];
+	assert.deepEqual(queue.onTheWay.map((p: any) => [p.name, p.channel]), [["Name10", "7"]]);
+	assert.match(site.log[0].what, /Name10 is on the way to Duskmanders, channel 7/);
+	assert.match((await siteAct(session, { type: "putBack", acceptedId: queue.onTheWay[0].id })).message, /old spot back/);
+	assert.deepEqual(waiting(1), ["10", "11", "12"]);
+
+	queue = (await getState(session)).queues[0];
+	await callIt("8"); assert.match((await siteAct(session, { type: "cancelCall", queueId: "1" })).message, /Cancelled the call to Name10/);
+	assert.equal(CallNextUtils.getActiveCall(G, 1n), undefined); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	await call("20"); await press("10", find(main, "call-decline").customId, find(main, "call-decline"));
+	assert.match(privates.at(-1).content, /can't make it/, "calls made in Discord still answer there");
+});
+
+test("website: move, remove, undo, and restore people the bot removed", async () => {
+	const { session } = await logIn("1");
+	for (const u of ["10", "11", "12"]) await join(u);
+	const person = async (name: string) => (await getState(session)).queues[0].people.find((p: any) => p.name === name).id;
+	const moved = await siteAct(session, { type: "move", memberId: await person("Name12"), direction: "up" });
+	assert.deepEqual(waiting(1), ["10", "12", "11"]);
+	await siteAct(session, moved.undo); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	assert.match((await siteAct(session, { type: "move", memberId: await person("Name10"), direction: "up" })).error, /already first/);
+
+	const gone = await siteAct(session, { type: "remove", memberId: await person("Name11") });
+	assert.deepEqual(waiting(1), ["10", "12"]);
+	assert.equal((await getState(session)).queues[0].removed.length, 0, "only people the bot removed are listed");
+	assert.match((await siteAct(session, gone.undo)).message, /Name11 to number 2/); assert.deepEqual(waiting(1), ["10", "11", "12"]);
+	assert.equal(dms.get("11"), undefined, "no DM for an undo");
+
+	// missed call
+	await call("20"); await minutes(6); assert.deepEqual(waiting(1), ["11", "12"]);
+	let site = await getState(session);
+	assert.deepEqual(site.queues[0].removed.map((p: any) => [p.name, p.why, p.rejoined]), [["Name10", "Missed a call", false]]);
+	assert.match(site.log[0].what, /Name10 missed a call and was removed from Duskmanders/);
+	await join("13"); await join("10"); assert.deepEqual(waiting(1), ["11", "12", "13", "10"]);
+	const removedId = (await getState(session)).queues[0].removed[0].id;
+	assert.match((await siteAct(session, { type: "restore", archivedId: removedId })).message, /Name10 to number 1/);
+	assert.deepEqual(waiting(1), ["10", "11", "12", "13"]);
+	assert.match([...dm("10").msgs.values()].at(-1).content, /put back in the \*\*Duskmanders\*\* queue in \*\*Envy\*\*. You're number 1/);
+
+	// missed activity check
+	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: 30n }).run();
+	await minutes(31); await minutes(11); assert.deepEqual(waiting(1), []);
+	site = await getState(session);
+	assert.equal(site.queues[0].removed.length, 4); assert.equal(site.queues[0].removed[0].why, "Missed an activity check");
+	const twelve = site.queues[0].removed.find((p: any) => p.name === "Name12").id, eleven = site.queues[0].removed.find((p: any) => p.name === "Name11").id;
+	await siteAct(session, { type: "restore", archivedId: twelve }); await siteAct(session, { type: "restore", archivedId: eleven });
+	assert.deepEqual(waiting(1), ["11", "12"], "in their old order, whoever is restored first");
+	state.gone.add("13");
+	assert.match((await siteAct(session, { type: "restore", archivedId: site.queues[0].removed.find((p: any) => p.name === "Name13").id })).error, /no longer in the server/);
+	await onBoard("11", "leave"); assert.match((await siteAct(session, { type: "restore", archivedId: eleven })).error, /can't be restored/, "not someone who left");
+	await minutes(24 * 60); assert.equal((await getState(session)).queues[0].removed.length, 0);
+});
+
+test("website: queue and bot settings", async () => {
+	const { session } = await logIn("1");
+	const site = await getState(session);
+	const fields = site.queueFields.flatMap((g: any) => g.fields);
+	assert.equal(fields.length, 32);
+	const own = ["id", "guildId"];
+	assert.deepEqual(Object.keys(new Store(guild).dbQueues().get(1n)).filter(key => !own.includes(key)).sort(), fields.map((f: any) => f.key).sort(), "every queue setting is there");
+	const save = (values: any, queueId = "1") => siteAct(session, { type: "saveQueue", queueId, values });
+	assert.equal((await save(site.queues[0].settings)).message, "Nothing was changed");
+
+	const values: any = {};
+	for (const f of fields) {
+		if (["name", "longQueueWaitMinutes"].includes(f.key)) continue;
+		values[f.key] = f.type === "toggle" ? !site.queues[0].settings[f.key] : f.type === "number" ? 3 : f.type === "select" ? f.options.at(-1)[0] : "Hello";
+	}
+	assert.match((await save({ ...values, longQueueWaitMinutes: "2h 30m" })).message, /Saved settings/);
+	let queue = new Store(guild).dbQueues().get(1n);
+	assert.deepEqual([queue.lockToggle, queue.size, queue.holdRoleId, queue.longQueueWaitMinutes, queue.voiceDestinationChannelId, queue.header, queue.color], [true, 3n, "70", 150n, "61", "Hello", "Random"]);
+	assert.deepEqual((await getState(session)).queues[0].settings, { ...values, name: "Duskmanders", longQueueWaitMinutes: "2h 30m" }, "reads back the same");
+	assert.match((await save(site.queues[0].settings)).message, /Saved/);
+	queue = new Store(guild).dbQueues().get(1n);
+	assert.deepEqual([queue.lockToggle, queue.size, queue.holdRoleId, queue.longQueueNote], [false, null, null, null]);
+
+	for (const [bad, group, error] of [
+		[{ name: " " }, "General", /Add a name/], [{ name: "echopus" }, "General", /already a queue/], [{ callTimeoutMinutes: 0 }, "Calls and holds", /1 or more/],
+		[{ readyCheckAttempts: 11 }, "Activity checks", /from 1 to 10/], [{ longQueueSize: 4 }, "Long queue note", /Add the note/], [{ longQueueWaitMinutes: "soon" }, "Long queue note", /like 2h 30m/],
+		[{ holdRoleId: G }, "Calls and holds", /isn't there/], [{ size: 1.5 }, "General", /whole number/],
+	] as any) {
+		const result = await save(bad); assert.equal(result.status, 400); assert.equal(result.group, group); assert.match(result.error, error);
+	}
+	await save({ guildId: "1", id: 5 }); assert.equal(new Store(guild).dbQueues().get(1n).guildId, G, "only settings can be changed");
+
+	const added = await siteAct(session, { type: "addQueue", name: "Zipangu", channelId: "52" }); assert.equal(added.message, "Added Zipangu"); await redraw();
+	assert.match(JSON.stringify([...checks.msgs.values()]), /Zipangu/); assert.match((await siteAct(session, { type: "addQueue", name: "ZIPANGU" })).error, /already a queue/);
+	const id = (await getState(session)).queues.at(-1).id;
+	assert.equal((await siteAct(session, { type: "deleteQueue", queueId: id })).message, "Deleted Zipangu"); assert.equal(new Store(guild).dbQueues().size, 2);
+
+	const bot = (v: any) => siteAct(session, { type: "saveBot", values: v });
+	assert.match((await bot({ holdIntervalMinutes: "31d" })).error, /up to 30 days/); assert.match((await bot({ logChannelId: "999" })).error, /isn't there/);
+	assert.match((await bot({ maxHolds: 2, holdIntervalMinutes: "12h", logChannelId: "53" })).message, /Saved bot settings/);
+	const { maxHolds, holdIntervalMinutes, logChannelId, logScope } = new Store(guild).dbGuild(); assert.deepEqual([maxHolds, holdIntervalMinutes, logChannelId, logScope], [2n, 720n, "53", "all"]);
+	const absences = (type: string, values?: any) => siteAct(session, { type, values });
+	assert.match((await absences("postAwayForm")).error, /Choose a channel/);
+	assert.match((await absences("saveAway", { awayChannelId: "999" })).error, /isn't there/);
+	assert.match((await absences("saveAway", { awayChannelId: "52" })).message, /Posted the form in #channel-52/);
+	const form = find(checks, "away-"); assert.ok(form, "the absence form was posted");
+	await absences("postAwayForm"); assert.notEqual(find(checks, "away-").id, form.id); assert.equal(checks.msgs.has(form.id), false, "the old form is gone");
+	assert.match((await absences("saveAway", { awayChannelId: "" })).message, /Removed the form/); assert.equal(find(checks, "away-"), undefined);
+	assert.match(JSON.stringify([...log.msgs.values()]), /changed the bot settings.*on the website/);
+	assert.match((await getState(session)).log[0].what, /absence form/);
+	assert.match((await getState(session)).log.find((e: any) => /bot settings/.test(e.what)).what, /changed the bot settings: holds each person gets/);
+});
+
+test("website: the calendar shows everyone's time away, to admins only", async () => {
+	await handle(interaction("10", "isModalSubmit", { customId: "away-form:new", fields: { getTextInputValue: (k: string) => ({ start: "today", back: "tomorrow" } as any)[k], getStringSelectValues: () => ["limited"] } }));
+	db.insert(schema.AWAY_TABLE).values({ guildId: G, userId: "99", username: "left_the_server", startDate: "2020-01-30", backDate: "2020-02-02", activity: "unavailable" as any }).run();
+	const get = (session: string) => fetch(`${SITE}/api/away`, { headers: { cookie: session ?? "" } });
+	assert.equal((await get(null)).status, 401);
+	const { session } = await logIn("1");
+	state.gone.add("99");
+	const { today, entries } = await (await get(session)).json() as any;
+	assert.deepEqual(entries.map(({ id, user, ...entry }: any) => entry), [
+		{ name: "left_the_server", tag: "left_the_server", start: "2020-01-30", back: "2020-02-02", limited: false },
+		{ name: "Name10", tag: "user_10", start: today, back: AwayDateUtils.addDays(today, 1), limited: true },
+	]);
+});
+
+const getPage = async (session: string, path: string): Promise<any> => (await fetch(`${SITE}/api/${path}`, { headers: { cookie: session ?? "" } })).json();
+
+test("website: a person's page, and ending or extending their hold", async () => {
+	for (const path of ["person?id=10", "people?search=user", "access", "statistics"]) {
+		assert.equal((await fetch(`${SITE}/api/${path}`)).status, 401, path);
+	}
+	let { session } = await logIn("1");
+	const person = (u: string) => getPage(session, `person?id=${u}`);
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 2n }).run();
+	await join("10"); await join("10", 2); await join("11"); await join("11", 2);
+	assert.equal((await getPage(session, "person?id=x")).error, "I can't find that person.");
+	assert.deepEqual((await getPage(session, "people?search=%40user_1")).people.map((p: any) => p.tag).sort().includes("user_10"), true);
+	assert.deepEqual((await getPage(session, "people?search=")).people, []);
+
+	await call("20"); await minutes(6);
+	const ten = await person("10");
+	assert.deepEqual(ten.queues.map((q: any) => [q.name, q.position]), [["Echopus", 1]]);
+	assert.deepEqual([ten.name, ten.missedCalls, ten.missedChecks, ten.missed.map((m: any) => [m.call, m.queues, m.by])], ["Name10", { week: 1, total: 1 }, { month: 0, total: 0 }, [[true, "Duskmanders", "Name20"]]]);
+	await minutes(8 * 24 * 60); ({ session } = await logIn("1")); // logins last 7 days
+	assert.deepEqual((await person("10")).missedCalls, { week: 0, total: 1 });
+
+	const hold = () => handle(interaction("11", "isUserSelectMenu", { customId: "hold-cover", users: { first: () => member("30").user } }));
+	await hold();
+	const queued = (await getState(session)).queues[0].people[0];
+	assert.deepEqual([queued.user, queued.holding, queued.holdLeft], ["11", "Name30", 30]);
+	assert.match((await siteAct(session, { type: "extendHold", userId: "11" })).message, /Name11's hold now has 1h left/);
+	await minutes(40);
+	assert.ok(HoldUtils.getHold(G, "11"), "still holding after the first 30 minutes");
+	const eleven = await person("11");
+	assert.deepEqual([eleven.hold, eleven.holdsUsed, eleven.maxHolds, eleven.holds.length], [{ covering: "Name30", left: 20 }, 1, 2, 1], "extending doesn't use up another hold");
+	assert.match((await siteAct(session, { type: "endHold", userId: "11" })).message, /Ended Name11's hold/);
+	assert.equal(HoldUtils.getHold(G, "11"), undefined);
+	for (const type of ["endHold", "extendHold"]) assert.match((await siteAct(session, { type, userId: "11" })).error, /already ended/);
+	assert.match((await getState(session)).log[0].what, /ended Name11's hold/);
+});
+
+test("website: priority, blacklist, whitelist and admins", async () => {
+	const { session } = await logIn("1");
+	const list = async (name: string) => (await getPage(session, "access"))[name];
+	const bothQueues = ["1", "2"];
+	for (const u of ["10", "11", "12"]) await join(u);
+	await join("11", 2);
+
+	// priority
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: "", queueIds: ["1"], order: 5 })).error, /Choose a role or person/);
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: "12", queueIds: [], order: 5 })).error, /at least one queue/);
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: "12", queueIds: ["1"], order: "x" })).error, /whole number/);
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: G, isRole: true, queueIds: ["1"], order: 5 })).error, /role isn't there/, "not @everyone");
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: "12", isRole: false, queueIds: ["1"], order: 5, reason: "Helper" })).message, /Gave Name12 priority in Duskmanders/);
+	assert.deepEqual(waiting(1), ["12", "10", "11"]);
+	assert.match((await siteAct(session, { type: "addPriority", subjectId: "12", isRole: false, queueIds: ["1"], order: 5 })).error, /already on the list/);
+	await siteAct(session, { type: "addPriority", subjectId: "12", isRole: false, queueIds: bothQueues, order: 5 });
+	await siteAct(session, { type: "addPriority", subjectId: VIP, isRole: true, queueIds: ["1"], order: 2 });
+	let priority = await list("priority");
+	assert.deepEqual(priority.map((p: any) => [p.name, p.isRole, p.queueId, p.order, p.reason]), [["Elite", true, "1", 2, ""], ["Name12", false, "1", 5, "Helper"], ["Name12", false, "2", 5, ""]]);
+	assert.match((await siteAct(session, { type: "savePriority", id: priority[1].id, order: 1, reason: "" })).message, /Changed/);
+	priority = await list("priority"); assert.deepEqual([priority[0].name, priority[0].order, priority[0].reason], ["Name12", 1, ""]);
+	const taken = await siteAct(session, { type: "removePriority", id: priority[0].id });
+	assert.deepEqual(waiting(1), ["10", "11", "12"]); await siteAct(session, taken.undo); assert.deepEqual(waiting(1), ["12", "10", "11"]);
+	db.update(schema.PRIORITIZED_TABLE).set({ isScheduled: true }).run();
+	assert.equal((await siteAct(session, { type: "removePriority", id: (await list("priority"))[0].id })).undo, undefined);
+
+	// blacklist
+	member("11").roles.cache.set("70", {});
+	const blocked = await siteAct(session, { type: "addBlacklist", subjectId: "70", isRole: true, queueIds: bothQueues, reason: "Test" });
+	assert.equal(blocked.message, "Blocked the Hold helpers role from Duskmanders, Echopus and removed 1 person who was waiting");
+	assert.deepEqual([waiting(1).includes("11"), waiting(2)], [false, []]);
+	await join("11"); assert.equal(waiting(1).includes("11"), false);
+	for (const { id } of await list("blacklist")) assert.ok((await siteAct(session, { type: "removeBlacklist", id })).undo);
+	await join("11"); assert.equal(waiting(1).includes("11"), true);
+	member("11").roles.cache.clear();
+
+	// whitelist
+	await siteAct(session, { type: "addWhitelist", subjectId: "13", isRole: false, queueIds: ["2"] });
+	await join("14", 2); await join("13", 2); assert.deepEqual(waiting(2), ["13"]);
+	const open = await siteAct(session, { type: "removeWhitelist", id: (await list("whitelist"))[0].id });
+	await join("14", 2); assert.deepEqual(waiting(2), ["13", "14"]); await siteAct(session, open.undo); assert.equal((await list("whitelist")).length, 1);
+
+	// admins
+	assert.match((await siteAct(session, { type: "addAdmin", subjectId: "15", isRole: false })).message, /Made Name15 an admin/);
+	assert.match((await siteAct(session, { type: "addAdmin", subjectId: "15", isRole: false })).error, /Name15 is already an admin/);
+	const other = (await logIn("15")).session; const [admin] = await list("admins");
+	assert.match((await siteAct(other, { type: "removeAdmin", id: admin.id })).error, /lock you out/);
+	assert.match((await siteAct(session, { type: "removeAdmin", id: admin.id })).message, /Removed Name15/);
+	assert.equal((await siteAct(other, { type: "addAdmin", subjectId: "15", isRole: false })).status, 401);
+	assert.match((await siteAct(session, { type: "removeAdmin", id: admin.id })).error, /isn't there any more/);
+});
+
+test("website: schedules", async () => {
+	const { session } = await logIn("1");
+	const schedules = async () => (await getPage(session, "access")).schedules;
+	const lock = { type: "addSchedule", command: "lock", cron: "0 18 * * 5", timezone: "america/chicago", queueIds: ["1"], channelId: "", reason: "" };
+	assert.match((await siteAct(session, { ...lock, cron: "" })).error, /at least one day/);
+	assert.match((await siteAct(session, { ...lock, timezone: "Mars" })).error, /timezone/);
+	assert.match((await siteAct(session, { ...lock, command: "toString" })).error, /what should happen/);
+	assert.match((await siteAct(session, { ...lock, channelId: "999" })).error, /can't post in that channel/);
+	assert.match((await siteAct(session, { ...lock, command: "prioritize_add", order: 5 })).error, /role or person/);
+	assert.match((await siteAct(session, lock)).message, /Scheduled "Lock the queue" for Duskmanders/);
+	assert.match((await siteAct(session, lock)).error, /already scheduled/);
+	assert.match((await siteAct(session, { ...lock, queueIds: ["1", "2"] })).message, /for Echopus/, "only where it's missing");
+	assert.deepEqual((await schedules()).map((row: any) => [row.what, row.queueId, row.when, row.timezone]), [["Lock the queue", "1", "At 06:00 PM, only on Friday", "america/chicago"], ["Lock the queue", "2", "At 06:00 PM, only on Friday", "america/chicago"]]);
+
+	const { id } = (await schedules())[0];
+	const priority = { command: "prioritize_add", subjectId: VIP, isRole: true, order: 3, channelId: "52", reason: "Weekend" };
+	assert.match((await siteAct(session, { ...lock, type: "saveSchedule", id, ...priority })).message, /"Give priority to the Elite role"/);
+	let row = (await schedules()).find((s: any) => s.id === id);
+	assert.deepEqual([row.what, row.who, row.order, row.channelId, row.reason], ["Give priority", "Elite", 3, "52", "Weekend"]);
+	member("12").roles.cache.set(VIP, {});
+	await join("10"); await join("12");
+	await ScheduleUtils.executeScheduledCommand(G, BigInt(id)); await settle();
+	assert.deepEqual(waiting(1), ["12", "10"], "it does what it says");
+	member("12").roles.cache.clear();
+
+	const deleted = await siteAct(session, { type: "removeSchedule", id });
+	assert.equal((await schedules()).length, 1); await siteAct(session, deleted.undo);
+	const again = (await schedules()).find((s: any) => s.command === "prioritize_add");
+	assert.deepEqual({ ...again, id }, row);
+	await siteAct(session, { ...lock, type: "saveSchedule", id: again.id, command: "unlock" });
+	row = (await schedules()).find((s: any) => s.id === again.id); assert.deepEqual([row.what, row.subjectId, row.order, row.channelId], ["Unlock the queue", "", null, ""]);
+	assert.match((await siteAct(session, { ...lock, type: "saveSchedule", id: again.id, queueIds: undefined, command: "lock", cron: "0 18 * * 5" })).message, /Changed/);
+	const second = (await siteAct(session, { ...lock, cron: "5 18 * * 5" }), (await schedules()).at(-1).id);
+	assert.match((await siteAct(session, { ...lock, type: "saveSchedule", id: second })).error, /already exists/);
+	for (const { id } of await schedules()) await siteAct(session, { type: "removeSchedule", id });
+
+	// Pulling on a schedule used to fail after announcing it, because there's nobody to answer
+	db.update(schema.QUEUE_TABLE).set({ pullMessageDisplayType: "public" as any, dmOnPullToggle: false }).run();
+	await siteAct(session, { ...lock, command: "pull", channelId: "52" });
+	await ScheduleUtils.executeScheduledCommand(G, BigInt((await schedules())[0].id)); await settle();
+	assert.deepEqual(waiting(1), ["10"], "the person with priority is pulled first");
+	db.update(schema.QUEUE_TABLE).set({ pullMessageDisplayType: "private" as any, dmOnPullToggle: true }).run();
+});
+
+test("website: statistics count joins and how calls end", async () => {
+	let { session } = await logIn("1");
+	const get = (days = 7) => getPage(session, `statistics?days=${days}`);
+	assert.equal((await get()).since, null);
+	for (const u of ["10", "11", "12"]) await join(u);
+	await minutes(60);
+	await call("20"); await press("10", find(main, "call-accept").customId, find(main, "call-accept"));
+	await call("20"); await press("11", find(main, "call-decline").customId, find(main, "call-decline"));
+	await call("20"); await minutes(6);
+	const stats = await get();
+	const { joined, accepted, declined, missed, waited } = stats.queues[0];
+	assert.deepEqual([joined, accepted, declined, missed, waited], [3, 1, 1, 1, 60]);
+	assert.deepEqual([stats.queues[1].joined, stats.hours.reduce((sum: number, [, count]: any) => sum + count, 0)], [0, 3]);
+	assert.ok(Math.abs(stats.hours[0][0] * 3_600_000 - stats.since) < 3_600_000);
+
+	// Putting someone back isn't a new person joining, and a cancelled call isn't an answer
+	await siteAct(session, { type: "putBack", acceptedId: (await getState(session)).queues[0].onTheWay[0].id });
+	const { next } = (await getState(session)).queues[0];
+	await siteAct(session, { type: "call", queueId: "1", memberId: next.id, channel: "3" }); await siteAct(session, { type: "cancelCall", queueId: "1" });
+	assert.deepEqual((await get()).queues[0], stats.queues[0]);
+	mock.timers.tick(8 * 24 * 60 * 60_000); ({ session } = await logIn("1")); // logins last 7 days
+	assert.deepEqual([(await get(7)).queues[0].joined, (await get(30)).queues[0].joined, (await get(5)).days], [0, 3, 7]);
+	mock.timers.tick(83 * 24 * 60 * 60_000); await join("13");
+	assert.equal(db.select().from(schema.QUEUE_EVENT_TABLE).all().length, 1, "older than 90 days is deleted");
 });

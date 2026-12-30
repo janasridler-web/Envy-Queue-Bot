@@ -10,6 +10,7 @@ import {
 	BLACKLISTED_TABLE,
 	CALL_DM_OFF_TABLE,
 	HOLD_REQUEST_TABLE,
+	WEBSITE_LOG_TABLE,
 	HOLD_TABLE,
 	MEMBER_TABLE,
 	MISSED_TABLE,
@@ -66,6 +67,7 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 			db.delete(MISSED_TABLE).where(eq(MISSED_TABLE.userId, userId)).run();
 			db.delete(READY_CHECK_TABLE).where(eq(READY_CHECK_TABLE.userId, userId)).run();
 			db.delete(HOLD_REQUEST_TABLE).where(eq(HOLD_REQUEST_TABLE.userId, userId)).run();
+			db.delete(WEBSITE_LOG_TABLE).where(eq(WEBSITE_LOG_TABLE.userId, userId)).run();
 			db.delete(HOLD_TABLE).where(or(eq(HOLD_TABLE.userId, userId), eq(HOLD_TABLE.coveredUserId, userId))).run();
 			db.delete(ADMIN_TABLE).where(and(eq(ADMIN_TABLE.subjectId, userId), eq(ADMIN_TABLE.isRole, false))).run();
 			db.delete(BLACKLISTED_TABLE).where(and(eq(BLACKLISTED_TABLE.subjectId, userId), eq(BLACKLISTED_TABLE.isRole, false))).run();

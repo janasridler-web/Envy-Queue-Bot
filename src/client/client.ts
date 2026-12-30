@@ -5,6 +5,7 @@ import { ClientListeners } from "../listeners/client.listeners.ts";
 import { ClientUtils } from "../utils/client.utils.ts";
 import { WaitlistUtils } from "../utils/waitlist.utils.ts";
 import { ScheduleUtils } from "../utils/schedule.utils.ts";
+import { Website } from "../website/server.ts";
 
 export const CLIENT = new DiscordClient({
 	intents: [
@@ -91,6 +92,8 @@ export namespace Client {
 			await ClientUtils.recoverQueueDisplays();
 
 			WaitlistUtils.start();
+
+			Website.start();
 
 			await ScheduleUtils.catchUpPriority();
 

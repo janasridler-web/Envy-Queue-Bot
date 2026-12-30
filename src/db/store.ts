@@ -335,7 +335,7 @@ export class Store {
 			.values(newArchivedMember)
 			.onConflictDoUpdate({
 				target: [ARCHIVED_MEMBER_TABLE.queueId, ARCHIVED_MEMBER_TABLE.userId],
-				set: { ...newArchivedMember, archivedTime: BigInt(Date.now()) },
+				set: { missed: null, ...newArchivedMember, archivedTime: BigInt(Date.now()) },
 			})
 			.returning().get();
 	}

@@ -1,20 +1,79 @@
 import { bold, type Snowflake, userMention } from "discord.js";
-import { and, count, desc, eq, gt, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, lt, max, min, sql } from "drizzle-orm";
 
 import { db } from "../db/db.ts";
-import { type DbQueue, MISSED_TABLE } from "../db/schema.ts";
+import { ARCHIVED_MEMBER_TABLE, type DbQueue, MISSED_TABLE, QUEUE_EVENT_TABLE } from "../db/schema.ts";
 import type { Store } from "../db/store.ts";
-import { MissedType } from "../types/db.types.ts";
+import { MissedType, QueueEvent } from "../types/db.types.ts";
 import { LoggingUtils } from "./message-utils/logging.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
-const DAY_MS = 24n * 60n * 60_000n;
+const MINUTE_MS = 60_000n;
+const HOUR_MS = 60n * MINUTE_MS;
+const DAY_MS = 24n * HOUR_MS;
 
-/** A permanent record of unanswered calls and ready checks. */
+/** A permanent record of unanswered calls and ready checks, and what happened in each queue lately. */
 export namespace StatisticsUtils {
+	export const KEEP_EVENT_DAYS = 90n;
+
+	/** `joinTime` is when they joined the queue, for people who are going to a party. */
+	export function recordEvent(queue: DbQueue, type: QueueEvent, joinTime?: bigint) {
+		const now = BigInt(Date.now());
+		db.delete(QUEUE_EVENT_TABLE).where(lt(QUEUE_EVENT_TABLE.time, now - KEEP_EVENT_DAYS * DAY_MS)).run();
+		db.insert(QUEUE_EVENT_TABLE).values({
+			guildId: queue.guildId,
+			queueId: queue.id,
+			type,
+			waitMinutes: joinTime === undefined ? null : (now - joinTime) / MINUTE_MS,
+			time: now,
+		}).run();
+	}
+
+	/** How often each thing happened in each queue, and how long people waited in total. */
+	export function countEvents(guildId: Snowflake, days: bigint) {
+		return db.select({
+			queueId: QUEUE_EVENT_TABLE.queueId,
+			type: QUEUE_EVENT_TABLE.type,
+			total: count(),
+			waitMinutes: sql<bigint>`TOTAL(${QUEUE_EVENT_TABLE.waitMinutes})`,
+		})
+			.from(QUEUE_EVENT_TABLE)
+			.where(and(eq(QUEUE_EVENT_TABLE.guildId, guildId), gt(QUEUE_EVENT_TABLE.time, BigInt(Date.now()) - days * DAY_MS)))
+			.groupBy(QUEUE_EVENT_TABLE.queueId, QUEUE_EVENT_TABLE.type).all();
+	}
+
+	/** How many people joined in each hour. Hours are counted from 1970, so the page can show them in the viewer's timezone. */
+	export function countJoinsByHour(guildId: Snowflake, days: bigint) {
+		const hour = sql<bigint>`${QUEUE_EVENT_TABLE.time} / ${HOUR_MS}`;
+		return db.select({ hour, total: count() })
+			.from(QUEUE_EVENT_TABLE)
+			.where(and(
+				eq(QUEUE_EVENT_TABLE.guildId, guildId),
+				eq(QUEUE_EVENT_TABLE.type, QueueEvent.Joined),
+				gt(QUEUE_EVENT_TABLE.time, BigInt(Date.now()) - days * DAY_MS)
+			))
+			.groupBy(sql`1`).all();
+	}
+
+	export function getFirstEventTime(guildId: Snowflake) {
+		return db.select({ time: min(QUEUE_EVENT_TABLE.time) }).from(QUEUE_EVENT_TABLE).where(eq(QUEUE_EVENT_TABLE.guildId, guildId)).get().time;
+	}
+
+	/** Everything someone didn't answer, newest first. */
+	export function getMissed(guildId: Snowflake, userId: Snowflake) {
+		return db.select().from(MISSED_TABLE)
+			.where(and(eq(MISSED_TABLE.guildId, guildId), eq(MISSED_TABLE.userId, userId)))
+			.orderBy(desc(MISSED_TABLE.time)).all();
+	}
+
 	export async function recordMissed(store: Store, type: MissedType, userId: Snowflake, queues: DbQueue[], calledBy?: Snowflake) {
 		const queueNames = queues.map(queue => queue.name).join(", ");
 		db.insert(MISSED_TABLE).values({ guildId: store.guild.id, userId, type, queueNames, calledBy, time: BigInt(Date.now()) }).run();
+		db.update(ARCHIVED_MEMBER_TABLE).set({ missed: type }).where(and(
+			eq(ARCHIVED_MEMBER_TABLE.guildId, store.guild.id),
+			eq(ARCHIVED_MEMBER_TABLE.userId, userId),
+			inArray(ARCHIVED_MEMBER_TABLE.queueId, queues.map(queue => queue.id))
+		)).run();
 
 		const names = bold(escapeMarkdown(queueNames));
 		await LoggingUtils.log(store, true, type === MissedType.Call

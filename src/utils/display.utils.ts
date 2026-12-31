@@ -555,7 +555,7 @@ export namespace DisplayUtils {
 		}
 
 		// Extra note while the queue is long. Last, so it's right above the names.
-		if (LongQueueUtils.isLong(store, queue)) {
+		if (LongQueueUtils.shouldShow(store, queue)) {
 			parts.push(`\n⚠️ ${bold("Long queue:")} ${queue.longQueueNote}`);
 		}
 		return parts.join("\n");

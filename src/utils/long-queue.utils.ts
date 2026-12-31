@@ -19,7 +19,15 @@ export namespace LongQueueUtils {
 		return BigInt(Date.now()) - earliest > queue.longQueueWaitMinutes * MINUTE_MS;
 	}
 
+	// What each queue's display says now
 	const shown = new Map<bigint, boolean>();
+
+	/** For drawing a display. Remembers the answer, so the timer below knows when it's out of date. */
+	export function shouldShow(store: Store, queue: DbQueue) {
+		const long = isLong(store, queue);
+		shown.set(queue.id, long);
+		return long;
+	}
 
 	/** Called on a timer, because a wait can pass the limit without anyone doing anything. */
 	export async function updateDisplays() {

@@ -321,6 +321,7 @@ test("long queue note by longest wait appears on its own, right above the names"
 	// either limit is enough, and turning one off keeps the other
 	await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 5 });
 	await slash("1", "waitlist", "set", { queues: "1", long_queue_over: 0 });
+	await redraw(); // so nothing else is waiting to update it, and the timer has to
 	await minutes(100); await redraw(); assert.match(boardText(1), /One hour/);
 	await slash("1", "waitlist", "set", { queues: "1", long_queue_wait: "off" }); await redraw(); assert.doesNotMatch(boardText(1), /One hour/);
 	for (const [text, expected] of [["2h 30m", 150n], ["2h30", 150n], ["90m", 90n], ["2.5h", 150n], ["2:30", 150n], ["3 hours", 180n], ["45 mins", 45n], ["3d", 4320n], ["1d 12h", 2160n], ["7 days", 10080n], ["2d 30", null], ["0", 0n], ["30", null], ["", null], ["soon", null]] as const) {

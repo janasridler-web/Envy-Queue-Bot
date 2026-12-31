@@ -1,6 +1,7 @@
 import { type Guild, type GuildMember, type GuildTextBasedChannel, PermissionFlagsBits, type Snowflake } from "discord.js";
 
 import type { Store } from "../db/store.ts";
+import { LogType } from "../types/db.types.ts";
 import { LoggingUtils } from "../utils/message-utils/logging.utils.ts";
 import { escapeMarkdown } from "../utils/string.utils.ts";
 import { WebsiteLogUtils } from "../utils/website-log.utils.ts";
@@ -24,9 +25,17 @@ export interface Context {
 
 export type Action = (context: Context) => Promise<ActionResult>;
 
+/** Which filter in the change log each action belongs to. Anything else is a setting. */
+const LOG_TYPES: Record<string, LogType> = {
+	...Object.fromEntries(["call", "cancelCall", "putBack"].map(type => [type, LogType.Calls])),
+	...Object.fromEntries(["move", "remove", "restore", "endHold", "extendHold"].map(type => [type, LogType.People])),
+	...Object.fromEntries(["Priority", "Times", "Blacklist", "Whitelist", "Admin", "Schedule"]
+		.flatMap(list => ["add", "save", "remove"].map(verb => [`${verb}${list}`, LogType.Access]))),
+};
+
 /** Adds it to the website's change log, and to the bot's log channel if there is one. */
-export function record({ store, admin }: Context, text: string) {
-	WebsiteLogUtils.add(store.guild.id, admin.id, text);
+export function record({ store, admin, body }: Context, text: string) {
+	WebsiteLogUtils.add(store.guild.id, admin.id, LOG_TYPES[body.type] ?? LogType.Settings, text);
 	LoggingUtils.log(store, true, `${admin} ${escapeMarkdown(text)} on the website.`).catch(() => null);
 }
 

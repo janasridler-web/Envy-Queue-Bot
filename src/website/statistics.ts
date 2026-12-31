@@ -1,18 +1,39 @@
-import type { Guild } from "discord.js";
+import type { Guild, Snowflake } from "discord.js";
 
 import { Store } from "../db/store.ts";
 import { QueueEvent } from "../types/db.types.ts";
 import { StatisticsUtils } from "../utils/statistics.utils.ts";
+import { Names } from "./state.ts";
+
+const { TOP, TOP_CALL_DAYS, TOP_CHECK_DAYS } = StatisticsUtils;
 
 const PERIODS = [7, 30, 90];
 
 /** How the queues have been doing. The page works out percentages, and shows times in the viewer's timezone. */
-export function getStatistics(guild: Guild, sentDays: string) {
+export async function getStatistics(guild: Guild, sentDays: string) {
+	buildStatistics(guild, sentDays); // starts looking up any new names
+	await Names.settle(1500);
+	return buildStatistics(guild, sentDays);
+}
+
+function buildStatistics(guild: Guild, sentDays: string) {
 	const days = PERIODS.find(period => String(period) === sentDays) ?? PERIODS[0];
 	const events = StatisticsUtils.countEvents(guild.id, BigInt(days));
 	const first = StatisticsUtils.getFirstEventTime(guild.id);
+	const describe = (userId: Snowflake) => ({ user: userId, name: Names.get(guild, userId).name });
 	return {
 		days,
+		// The same lists as /afk statistics, which have their own periods
+		missedCalls: {
+			days: Number(TOP_CALL_DAYS),
+			people: StatisticsUtils.getTopMissedCalls(guild.id, TOP, TOP_CALL_DAYS)
+				.map(({ userId, recent, total }) => ({ ...describe(userId), recent: Number(recent), total: Number(total) })),
+		},
+		missedChecks: {
+			days: Number(TOP_CHECK_DAYS),
+			people: StatisticsUtils.getTopMissedChecks(guild.id, TOP, TOP_CHECK_DAYS)
+				.map(({ userId, total }) => ({ ...describe(userId), total: Number(total) })),
+		},
 		since: first && Number(first),
 		queues: [...new Store(guild).dbQueues().values()].map(queue => {
 			const find = (type: QueueEvent) => events.find(event => event.queueId === queue.id && event.type === type);

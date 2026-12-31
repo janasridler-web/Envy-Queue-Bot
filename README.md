@@ -72,11 +72,12 @@ DISCORD_CLIENT_SECRET=your client secret
 - Only people with the **Administrator** permission or added with `/admins add` can use it. That's checked again before every change.
 - With `localhost`, only the computer the bot runs on can open it. Anywhere else, the address has to start with `https://`. The port comes from `PORT` if the host sets it.
 - Calls made on the website are answered there, under "On their way" and in the change log.
-- People the bot removed for not answering can be restored to their old spot for 24 hours.
-- **People** shows everything about one person: their queues, missed calls and activity checks, holds, and absences.
+- People the bot removed for not answering can be restored to their old spot for 2 hours.
+- **People** shows everything about one person: their queues, missed calls and activity checks, holds, and absences. It also lists what they did with the bot in the last 24 hours, and what happened to them. That's deleted after 24 hours.
 - **Absences** shows who's away on a calendar, and has the setting for the form's channel. People still change their own absences in Discord with `/away list`.
-- **Access** has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
-- **Statistics** counts joins, calls and waiting times for each queue. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days.
+- **Change log** can be filtered by kind of change, admin, period, person and queue. It goes back 90 days.
+- **Access** can give a role or person priority all the time, or only between certain times. The second one is saved as two schedules, so it also shows up in `/schedule get`. It also has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
+- **Statistics** counts joins, calls and waiting times for each queue. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days. It also has the lists from `/afk statistics`.
 
 ## Commands for admins
 

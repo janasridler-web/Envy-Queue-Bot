@@ -7,14 +7,16 @@ import type { Store } from "../db/store.ts";
 import { MemberRemovalReason } from "../types/db.types.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
-const RECENT_MS = 24n * 60n * 60_000n;
+// How long they stay under "Recently removed" on the website
+const RECENT_MS = 2n * 60n * 60_000n;
 
 /** Gives people who were removed their old spot back. */
 export namespace RestoreUtils {
-	/** People the bot removed in the last 24 hours for not answering, newest first. */
+	/** People the bot removed in the last 2 hours for not answering, newest first. */
 	export function getRemoved(store: Store): DbArchivedMember[] {
 		return [...store.dbArchivedMembers().filter(member => member.missed && isRecent(member)).values()]
 			.sort((a, b) => Number(b.archivedTime - a.archivedTime));
@@ -46,6 +48,7 @@ export namespace RestoreUtils {
 		DisplayUtils.requestDisplayUpdate({ store, queueId: queue.id });
 
 		const position = getPosition(store, queue, archived.userId);
+		PersonLogUtils.addWithActor(store, archived.userId, `Was restored to number ${position} in ${queue.name}`);
 		await MemberUtils.modifyMemberRoles(store, archived.userId, queue.roleInQueueId, "add").catch(() => null);
 		// They were told they'd been removed, so tell them this too
 		if (archived.missed) await tell(store, queue, jsMember, position);

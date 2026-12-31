@@ -25,7 +25,13 @@ let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
 let foundPeople = null; // null = nothing searched for yet
 
+const NO_FILTERS = { type: "", who: "", days: "90", search: "", pages: 1 };
+let changeLog;
+let logFilters = NO_FILTERS;
+let selectTime = 0; // when they last touched a dropdown
+
 const PAGES = {
+	log: { path: () => `/api/log?${new URLSearchParams(logFilters)}`, store: result => { changeLog = result; } },
 	away: { path: () => "/api/away", store: result => { away = result; } },
 	access: { path: () => "/api/access", store: result => { access = result; } },
 	statistics: { path: () => `/api/statistics?days=${days}`, store: result => { statistics = result; } },
@@ -86,6 +92,8 @@ async function refresh() {
 		if (path !== (PAGES[view]?.path() ?? path)) return; // they've gone to another page since
 		const json = JSON.stringify([path, next, result]);
 		if (json === lastJson && !offline) return;
+		// Redrawing would close a dropdown they've just opened, so wait a bit
+		if (Date.now() - selectTime < 8000) return;
 		lastJson = json;
 		state = next;
 		if (result) page.store(result);
@@ -144,22 +152,24 @@ function showToast(message, undo) {
 // ====================================================================
 
 function render() {
-	// The page is redrawn when something changes, so remember where the keyboard was
+	// The page is redrawn when something changes, so remember where the keyboard was and how far everything was scrolled
 	const focused = document.activeElement?.dataset?.key;
 	const caret = document.activeElement?.selectionStart;
-	const listScroll = app.querySelector(".away-list")?.scrollTop;
+	const { scrollX, scrollY } = window;
+	const getScrollable = () => [...app.querySelectorAll(".away-list, .scroll-x, .scroll-y")];
+	const scrolled = getScrollable().map(({ scrollTop, scrollLeft }) => ({ scrollTop, scrollLeft }));
 	app.className = view === "away" && !loggedOut ? "fit" : "";
 	if (loggedOut) app.replaceChildren(loginPage());
 	else if (state) app.replaceChildren(...page());
 	else if (offline) app.replaceChildren(h("p", { class: "loading" }, "I can't reach the bot. Check that it's running."));
-	const list = app.querySelector(".away-list");
-	if (list && listScroll) list.scrollTop = listScroll;
 	if (focused) {
 		const element = app.querySelector(`[data-key="${CSS.escape(focused)}"]`);
-		element?.focus();
+		element?.focus({ preventScroll: true }); // otherwise the page jumps to it
 		if (caret !== undefined && caret !== null && element?.type === "search") element.setSelectionRange(caret, caret);
 	}
 	fitLanes();
+	getScrollable().forEach((element, index) => Object.assign(element, scrolled[index]));
+	window.scrollTo(scrollX, scrollY);
 }
 
 function loginPage() {
@@ -214,6 +224,10 @@ function openPersonPage(user) {
 	refresh();
 }
 
+app.addEventListener("pointerdown", event => { if (event.target.closest("select")) selectTime = Date.now(); });
+app.addEventListener("keydown", event => { if (event.target.closest("select")) selectTime = Date.now(); });
+app.addEventListener("change", () => { selectTime = 0; }, true); // before the dropdown's own handler
+
 async function logOut() {
 	await request("/api/logout", {}).catch(() => null);
 	loggedOut = true;
@@ -223,22 +237,58 @@ async function logOut() {
 
 async function changeServer(id) {
 	await request("/api/server", { id }).catch(error => showToast(error.message));
-	away = access = statistics = person = undefined;
+	away = access = statistics = person = changeLog = undefined;
+	logFilters = NO_FILTERS;
 	accessQueue = shownPerson = foundPeople = null;
 	peopleSearch = "";
 	await refresh();
 }
 
+const LOG_TYPES = [["", "Everything"], ["calls", "Calls"], ["people", "People"], ["access", "Access"], ["settings", "Settings"], ["missed", "Missed"]];
+const LOG_PERIODS = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+
+let logTimer;
+/** `wait` is for typing, so it doesn't search for every letter. */
+function filterLog(changes, wait = 0) {
+	logFilters = { ...logFilters, pages: 1, ...changes };
+	clearTimeout(logTimer);
+	logTimer = setTimeout(refresh, wait);
+	render();
+}
+
 function logPage() {
+	const { type, search: text, pages } = logFilters;
+	const isFiltered = JSON.stringify({ ...logFilters, pages: 1 }) !== JSON.stringify(NO_FILTERS);
+	const select = (label, key, options) => h("select", {
+		"aria-label": label, "data-key": `log-${key}`, onchange: event => filterLog({ [key]: event.target.value }),
+	}, options.map(([value, name]) => h("option", { value, selected: value === logFilters[key] }, name)));
+	const admins = changeLog?.admins ?? [];
 	return h("main", {},
 		h("h1", {}, "Change log"),
 		h("p", { class: "muted" }, "What admins have changed here and who the bot has removed, newest first."),
-		state.log.length
-			? h("ol", { class: "log" }, state.log.map(entry => h("li", {},
-				h("time", { datetime: new Date(entry.time).toISOString(), title: new Date(entry.time).toLocaleString() }, ago(Math.floor((Date.now() - entry.time) / 60_000))),
-				h("span", {}, entry.who !== "Queue Bot" && h("b", {}, `${entry.who} `), entry.what)
-			)))
-			: h("p", { class: "empty" }, "Nothing yet.")
+		h("div", { class: "log-filters" },
+			h("div", { class: "tabs", role: "group", "aria-label": "What kind of change" }, LOG_TYPES.map(([value, label]) =>
+				button(label, () => filterLog({ type: value }), { "aria-pressed": String(type === value), "data-key": `log-type-${value}` }))),
+			h("div", { class: "log-fields" },
+				h("input", {
+					type: "search", "aria-label": "Search the change log", placeholder: "Person or queue", value: text, "data-key": "log-search",
+					oninput: event => filterLog({ search: event.target.value }, 300),
+				}),
+				select("Who did it", "who", [["", "Anyone"], ["bot", "The bot"], ...admins]),
+				select("Period", "days", LOG_PERIODS),
+				isFiltered && button("Clear filters", () => filterLog(NO_FILTERS), { class: "outline", "data-key": "log-clear" })
+			)
+		),
+		!changeLog ? h("p", { class: "muted" }, "Loading...") : [
+			h("p", { class: "muted small", role: "status" }, plural(changeLog.total, "entry", "entries")),
+			changeLog.entries.length
+				? h("ol", { class: "log" }, changeLog.entries.map(entry => h("li", {},
+					h("time", { datetime: new Date(entry.time).toISOString(), title: new Date(entry.time).toLocaleString() }, ago(Math.floor((Date.now() - entry.time) / 60_000))),
+					h("span", {}, entry.who !== "Queue Bot" && h("b", {}, `${entry.who} `), entry.what)
+				)))
+				: h("p", { class: "empty" }, isFiltered ? "Nothing matches these filters." : "Nothing yet."),
+			changeLog.total > changeLog.entries.length && button("Show more", () => filterLog({ pages: pages + 1 }), { class: "outline", "data-key": "log-more" }),
+		]
 	);
 }
 
@@ -405,6 +455,13 @@ function personPage() {
 			h("span", {}, "Holding for ", h("b", {}, hold.covering), `, ${duration(hold.left)} left`),
 			h("div", {}, holdButtons(person.user))),
 		h("div", { class: "cards" },
+			h("section", { class: "card" },
+				h("h2", {}, "Last 24 hours"),
+				person.log.length > 1 && h("p", { class: "muted small" }, `${person.log.length} actions, newest first`),
+				person.log.length
+					? h("ul", { class: "scroll-y", tabindex: 0, "aria-label": "What they did with the bot in the last 24 hours" }, person.log.map(entry => h("li", {},
+						h("span", {}, entry.what), h("time", { class: "muted small", datetime: new Date(entry.time).toISOString() }, dateTime(entry.time)))))
+					: h("p", { class: "muted" }, "Nothing with the bot.")),
 			card("Queues", person.queues, "Not in any queue.", queue => [
 				h("b", {}, `${queue.name}, number ${queue.position}`),
 				h("span", { class: "muted small" }, `Waiting ${duration(queue.wait)}${queue.priority ? ", has priority" : ""}`),
@@ -436,7 +493,7 @@ const card = (title, rows, empty, describe) => h("section", { class: "card" },
 // ====================================================================
 
 const LISTS = {
-	Priority: { title: "Priority", hint: "These people go ahead of everyone else. Lower numbers go first.", empty: "Nobody has priority." },
+	Priority: { title: "Priority", hint: "These people go ahead of everyone else, all the time or at certain times. Lower numbers go first.", empty: "Nobody has priority." },
 	Blacklist: { title: "Blacklist", hint: "These people can't join.", empty: "Nobody is blocked." },
 	Whitelist: { title: "Whitelist", hint: "If anyone is on this list, only they can join.", empty: "Everyone can join." },
 };
@@ -454,7 +511,9 @@ function accessPage() {
 		text: [
 			h("b", {}, row.name),
 			inQueue(row),
+			row.times && h("span", { class: "small" }, describeTimes(row.times)),
 			h("span", { class: "muted small" }, [
+				row.times && (row.isOn ? "on now" : "off now"),
 				row.isRole ? "Role" : row.tag && `@${row.tag}`,
 				kind === "Priority" && `order ${row.order}`,
 				row.scheduled && "added by a schedule",
@@ -462,15 +521,15 @@ function accessPage() {
 			].filter(Boolean).join(", ")),
 		],
 		edit: kind === "Priority" && (() => openAccess(kind, row)),
-		remove: { type: `remove${kind}`, id: row.id },
+		remove: { type: row.times ? "removeTimes" : `remove${kind}`, id: row.id },
 	}));
 
 	return h("main", {},
 		h("div", { class: "top" }, h("div", {}, h("h1", {}, "Access and schedules"), h("p", { class: "muted" }, "Who goes first, who can join, who runs the bot, and what happens by itself."))),
 		h("div", { class: "tabs queue-tabs", role: "group", "aria-label": "Queue" }, pick(null, "All queues"), state.queues.map(queue => pick(queue.id, queue.name))),
 		h("div", { class: "cards" },
-			listCard("Priority", access.priority),
-			accessCard("Schedules", "These run by themselves at the times shown.", () => openSchedule(), shown(access.schedules), "Nothing is scheduled.", row => ({
+			listCard("Priority", [...access.priority, ...access.times].sort((a, b) => a.order - b.order)),
+			accessCard("Schedules", "These run by themselves at the times shown. For a role that should have priority at certain times, use Priority.", () => openSchedule(), shown(access.schedules), "Nothing is scheduled.", row => ({
 				label: `${row.what} in ${queueName(row.queueId)}`,
 				text: [
 					h("b", {}, row.what + (row.who ? `: ${row.who}` : "")),
@@ -523,8 +582,60 @@ function readCron(cron) {
 function describeWhen(row) {
 	const simple = readCron(row.cron);
 	if (!simple) return row.when;
-	const time = new Date(`2020-01-01T${simple.time}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-	return `${simple.days.length === 7 ? "Every day" : simple.days.map(index => DAY_NAMES[index]).join(", ")} at ${time}`;
+	return `${listDays(simple.days)} at ${clockTime(simple.time)}`;
+}
+
+const clockTime = time => new Date(`2020-01-01T${time}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const listDays = days => (days.length === 7 ? "Every day" : days.map(index => DAY_NAMES[index]).join(", "));
+const LATER = ["the same day", "the next day", "2 days later", "3 days later", "4 days later", "5 days later", "6 days later", "7 days later"];
+
+function describeTimes({ days, start, end, later, timezone }) {
+	const zone = timezoneName(timezone);
+	if (days.length === 1 && later) return `${DAY_NAMES[days[0]]} ${clockTime(start)} to ${DAY_NAMES[(days[0] + later) % 7]} ${clockTime(end)} (${zone})`;
+	return `${listDays(days)}, ${clockTime(start)} to ${clockTime(end)}${later ? ` ${LATER[later]}` : ""} (${zone})`;
+}
+
+function dayPicker(days) {
+	const boxes = DAY_NAMES.map((name, index) => h("input", { type: "checkbox", value: index, checked: days.includes(index) }));
+	return {
+		get: () => boxes.filter(box => box.checked).map(box => Number(box.value)),
+		element: h("fieldset", {}, h("legend", {}, "Days"), h("div", { class: "checks" }, boxes.map((box, index) => h("label", {}, box, DAY_NAMES[index]))),
+			button("Every day", () => boxes.forEach(box => { box.checked = true; }), { class: "small-button" })),
+	};
+}
+
+function timezoneSelect(chosen) {
+	// A new one starts with the timezone of whoever is adding it
+	const own = Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase();
+	const zone = chosen ?? (access.timezones.some(([id]) => id === own) ? own : access.defaultTimezone);
+	return h("select", {}, access.timezones.map(([value, label]) => h("option", { value, selected: value === zone }, label)));
+}
+
+const channelSelect = chosen => h("select", {}, access.channels.map(([value, label]) => h("option", { value, selected: value === (chosen ?? "") }, label)));
+
+/** Priority all the time, or between a start and an end on some days. */
+function timesPicker(times) {
+	const mode = h("select", { onchange: () => update() },
+		h("option", { value: "always", selected: !times }, "All the time"), h("option", { value: "times", selected: Boolean(times) }, "Only at certain times"));
+	const days = dayPicker(times?.days ?? []);
+	const start = h("input", { type: "time", value: times?.start ?? "18:00", onchange: () => update() });
+	const end = h("input", { type: "time", value: times?.end ?? "22:00", onchange: () => update() });
+	const later = h("select", { "aria-label": "Which day it ends" }, LATER.map((label, index) => h("option", { value: index, selected: index === (times?.later ?? 0) }, label)));
+	const timezone = timezoneSelect(times?.timezone);
+	const channel = channelSelect(times?.channelId);
+	const fields = h("div", { class: "stack times" }, days.element, labelled("Starts at", start),
+		h("div", { class: "stack" }, labelled("Ends at", end), later, h("span", { class: "muted small" }, "For a whole weekend, tick Fri and choose 2 days later")),
+		labelled("Timezone", timezone), labelled("Post a message when it starts and ends", channel));
+	function update() {
+		fields.hidden = mode.value === "always";
+		// Ending at 2am means the next day
+		if (later.value === "0" && end.value && end.value <= start.value) later.value = "1";
+	}
+	update();
+	return {
+		element: h("div", { class: "stack times" }, labelled("When", mode), fields),
+		get: () => (mode.value === "always" ? null : { days: days.get(), start: start.value, end: end.value, later: Number(later.value), timezone: timezone.value, channelId: channel.value }),
+	};
 }
 
 /** A role from a list, or a person to search for. `value` is what goes to the bot. */
@@ -576,27 +687,37 @@ const labelled = (label, input, hint) => h("label", { class: "stack" }, h("span"
 
 /** Adds to one of the lists, or changes someone's priority. */
 function openAccess(kind, row) {
-	const subject = !row && subjectPicker();
+	const isPriority = kind === "Priority";
+	const subject = subjectPicker(row);
 	const queues = !row && kind !== "Admin" && queuePicker();
-	const order = kind === "Priority" && orderInput(row?.order);
+	const order = isPriority && orderInput(row?.order);
 	const reason = kind !== "Admin" && reasonInput(row?.reason);
+	const times = isPriority && timesPicker(row?.times);
+	// The same role often has the same times in several queues
+	const describe = other => JSON.stringify([other.subjectId, other.isRole, other.times, other.order, other.reason]);
+	const others = row?.times ? access.times.filter(other => other.id !== row.id && describe(other) === describe(row)) : [];
+	const alsoOthers = h("input", { type: "checkbox" });
 	openDialog({
 		title: row ? `Priority of ${row.name}` : { Priority: "Give priority", Blacklist: "Block someone", Whitelist: "Add to the whitelist", Admin: "Add a bot admin" }[kind],
 		submitLabel: row ? "Save" : kind === "Blacklist" ? "Block" : "Add",
-		content: [
+		content: h("div", { class: "scroll" },
 			kind === "Blacklist" && h("p", {}, "They're removed straight away if they're waiting in these queues."),
 			kind === "Whitelist" && h("p", {}, "Once a queue has a whitelist, nobody else can join it. People already waiting stay."),
 			kind === "Admin" && h("p", {}, "They can use every admin command and this website."),
-			subject?.element,
+			subject.element,
 			queues?.element,
+			others.length > 0 && h("div", { class: "checks" }, h("label", {}, alsoOthers,
+				`Also change it in ${others.map(other => state.queues.find(queue => queue.id === other.queueId)?.name).join(", ")}, where it's the same`)),
+			times?.element,
 			order && labelled("Order", order, "Lower numbers go first"),
-			reason && labelled("Reason (optional)", reason),
-		].filter(Boolean),
+			reason && labelled("Reason (optional)", reason)
+		),
 		onsubmit: showError => act({
 			type: `${row ? "save" : "add"}${kind}`,
-			id: row?.id,
-			...subject?.value,
+			...(row?.times ? { windowIds: [row, ...(alsoOthers.checked ? others : [])].map(({ id }) => id) } : { id: row?.id }),
+			...subject.value,
 			queueIds: queues ? queues.get() : undefined,
+			times: times ? times.get() : undefined,
 			order: order ? order.value : undefined,
 			reason: reason ? reason.value : undefined,
 		}, showError),
@@ -613,32 +734,27 @@ function openSchedule(row) {
 	const command = h("select", { onchange: () => update() }, access.commands.map(([value, label]) => h("option", { value, selected: value === row?.command }, label)));
 
 	const time = h("input", { type: "time", value: simple?.time ?? "18:00" });
-	const dayBoxes = DAY_NAMES.map((name, index) => h("input", { type: "checkbox", value: index, checked: simple?.days.includes(index) ?? false }));
-	const everyDay = button("Every day", () => dayBoxes.forEach(box => { box.checked = true; }), { class: "small-button" });
+	const days = dayPicker(simple?.days ?? []);
 	const custom = h("input", { type: "text", maxlength: 100, value: row?.cron ?? "", placeholder: "0 18 * * 5" });
-	const dayFields = h("fieldset", {}, h("legend", {}, "Days"), h("div", { class: "checks" }, dayBoxes.map((box, index) => h("label", {}, box, DAY_NAMES[index]))), everyDay);
 	const timeRow = labelled("Time", time);
 	const customRow = labelled("Custom schedule", custom, "Five parts: minute, hour, day, month, weekday");
 	const mode = h("select", { onchange: () => update() },
 		h("option", { value: "simple", selected: Boolean(simple) }, "On days of the week"), h("option", { value: "custom", selected: !simple }, "Custom (cron)"));
 
-	// A new one starts with the timezone of whoever is adding it
-	const own = Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase();
-	const zone = row?.timezone ?? (access.timezones.some(([id]) => id === own) ? own : access.defaultTimezone);
-	const timezone = h("select", {}, access.timezones.map(([value, label]) => h("option", { value, selected: value === zone }, label)));
-	const channel = h("select", {}, access.channels.map(([value, label]) => h("option", { value, selected: value === (row?.channelId ?? "") }, label)));
+	const timezone = timezoneSelect(row?.timezone);
+	const channel = channelSelect(row?.channelId);
 
 	function update() {
 		subject.element.hidden = !command.value.startsWith("prioritize");
 		orderRow.hidden = command.value !== "prioritize_add";
-		dayFields.hidden = timeRow.hidden = mode.value !== "simple";
+		days.element.hidden = timeRow.hidden = mode.value !== "simple";
 		customRow.hidden = mode.value === "simple";
 	}
 	update();
 
 	function getCron() {
 		if (mode.value !== "simple") return custom.value;
-		const chosen = dayBoxes.filter(box => box.checked).map(box => box.value);
+		const chosen = days.get();
 		const [hour, minute] = time.value.split(":").map(Number);
 		return chosen.length && time.value ? `${minute} ${hour} * * ${chosen.length === 7 ? "*" : chosen.join(",")}` : "";
 	}
@@ -652,7 +768,7 @@ function openSchedule(row) {
 			orderRow,
 			queues?.element,
 			labelled("When", mode),
-			dayFields, timeRow, customRow,
+			days.element, timeRow, customRow,
 			labelled("Timezone", timezone),
 			labelled("Post a message in", channel, "Not every action has a message"),
 			labelled("Reason (optional)", reason)
@@ -686,7 +802,7 @@ function statisticsPage() {
 		h("div", {}, h("h1", {}, "Statistics"), h("p", { class: "muted" }, statistics?.since ? `Counted since ${new Date(statistics.since).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}` : "How the queues are doing")),
 		h("div", { class: "tabs", role: "group", "aria-label": "Period" }, [7, 30, 90].map(period)));
 	if (!statistics) return h("main", {}, top, h("p", { class: "muted" }, "Loading..."));
-	if (!statistics.since) return h("main", {}, top, h("p", {}, "Nothing has been counted yet. This fills in as people join queues and get called."));
+	if (!statistics.since) return h("main", {}, top, h("p", { class: "nothing-yet" }, "Nothing has been counted yet. This fills in as people join queues and get called."), mostMissed());
 
 	const sum = key => statistics.queues.reduce((total, queue) => total + queue[key], 0);
 	const calls = queue => queue.accepted + queue.declined + queue.missed;
@@ -709,8 +825,24 @@ function statisticsPage() {
 					h("td", {}, queue.missed ? `${queue.missed} (${percent(queue.missed, calls(queue))})` : "0")
 				)))
 			))),
-		busyTimes()
+		busyTimes(),
+		mostMissed()
 	);
+}
+
+/** The same lists as /afk statistics. They don't change with the period at the top. */
+function mostMissed() {
+	const { missedCalls, missedChecks } = statistics;
+	const list = (title, hint, people, empty, describe) => h("section", { class: "card" },
+		h("h2", {}, title),
+		h("p", { class: "muted small" }, hint),
+		people.length
+			? h("ol", { class: "ranking" }, people.map((row, index) => h("li", {}, h("span", { class: "muted" }, `${index + 1}`), personLink(row), h("span", {}, describe(row)))))
+			: h("p", { class: "none" }, empty));
+	return h("div", { class: "cards" },
+		list("Who misses the most calls", "Of all time", missedCalls.people, "Nobody has missed a call.",
+			row => `${row.total} in total, ${row.recent} in ${missedCalls.days} days`),
+		list("Who misses the most activity checks", `Last ${missedChecks.days} days`, missedChecks.people, "Nobody has missed an activity check.", row => String(row.total)));
 }
 
 /** How many people joined at each hour of the week, in the viewer's own timezone. */

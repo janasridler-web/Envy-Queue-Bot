@@ -1,0 +1,4 @@
+ALTER TABLE `website_log` ADD `type` text DEFAULT 'settings' NOT NULL;--> statement-breakpoint
+UPDATE `website_log` SET `type` = 'calls' WHERE user_id IS NULL OR text LIKE 'called %' OR text LIKE 'cancelled the call to %' OR text LIKE 'put % back in %';--> statement-breakpoint
+UPDATE `website_log` SET `type` = 'people' WHERE text LIKE 'moved %' OR text LIKE 'restored %' OR text LIKE 'ended %''s hold' OR text LIKE 'gave %''s hold %' OR (text LIKE 'removed %' AND text NOT LIKE 'removed the absence form' AND text NOT LIKE '% from the whitelist of %' AND text NOT LIKE '% as an admin of the bot');--> statement-breakpoint
+UPDATE `website_log` SET `type` = 'access' WHERE text LIKE 'gave % priority in %' OR text LIKE 'changed the priority of %' OR text LIKE 'took priority from %' OR text LIKE 'blocked %' OR text LIKE 'stopped blocking %' OR text LIKE '% the whitelist of %' OR text LIKE '% admin of the bot' OR text LIKE 'scheduled %' OR text LIKE '%d the schedule "%';

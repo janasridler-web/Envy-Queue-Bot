@@ -26,6 +26,7 @@ import { CustomError, NotOnQueueWhitelistError, OnQueueBlacklistError, QueueFull
 import { LoggingUtils } from "./message-utils/logging.utils.ts";
 import { map } from "./misc.utils.ts";
 import { NotificationUtils } from "./notification.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
 import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, membersMention, queueMention, queuesMention, timeMention, usersMention } from "./string.utils.ts";
@@ -133,6 +134,8 @@ export namespace MemberUtils {
 		destinationChannelId?: Snowflake;
 		// skip the pull message and its log
 		quiet?: boolean,
+		// the caller adds something more specific to the person's log
+		skipPersonLog?: boolean,
 		force?: boolean,
 		dmMember?: boolean,
 	}) {
@@ -227,11 +230,18 @@ export namespace MemberUtils {
 		});
 
 		for (const { queue, userIds, deleted } of deletions) {
+			if (!options.skipPersonLog) deleted.forEach(member => logDeleted(store, queue, member.userId, reason));
 			await notifyDeleted(queue, userIds, deleted, reason);
 			deletedMembers.push(...deleted);
 		}
 
 		return deletedMembers;
+	}
+
+	function logDeleted(store: Store, queue: DbQueue, userId: Snowflake, reason: MemberRemovalReason) {
+		if (reason === MemberRemovalReason.Left) PersonLogUtils.add(store.guild.id, userId, `Left ${queue.name}`);
+		else if (reason === MemberRemovalReason.NotFound) PersonLogUtils.add(store.guild.id, userId, `Left the server, so they were removed from ${queue.name}`);
+		else PersonLogUtils.addWithActor(store, userId, `Was ${reason === MemberRemovalReason.Pulled ? "pulled" : "removed"} from ${queue.name}`);
 	}
 
 	// Position is 0 indexed
@@ -270,6 +280,7 @@ export namespace MemberUtils {
 				store,
 				queueId: queue.id,
 			});
+			PersonLogUtils.addWithActor(store, member.userId, `Was moved to number ${position} in ${queue.name}`);
 
 			return members;
 		});
@@ -427,7 +438,11 @@ export namespace MemberUtils {
 
 		// Joining again only changes their message
 		const isNew = !store.dbMembers().some(member => member.queueId === queue.id && member.userId === jsMember.id);
-		if (isNew) StatisticsUtils.recordEvent(queue, QueueEvent.Joined);
+		if (isNew) {
+			StatisticsUtils.recordEvent(queue, QueueEvent.Joined);
+			const wasAdded = store.actorId && store.actorId !== jsMember.id;
+			PersonLogUtils.addWithActor(store, jsMember.id, `${wasAdded ? "Was added to" : "Joined"} ${queue.name}`);
+		}
 
 		return store.insertMember({
 			guildId: store.guild.id,

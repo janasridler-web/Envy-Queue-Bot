@@ -6,12 +6,14 @@ import { AwayUtils } from "../utils/away.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { DurationUtils } from "../utils/duration.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
+import { PersonLogUtils } from "../utils/person-log.utils.ts";
 import { StatisticsUtils } from "../utils/statistics.utils.ts";
 import { ActionError, toUserId } from "./context.ts";
 import { Names } from "./state.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 const LIST_LENGTH = 25;
+const LOG_LENGTH = 200;
 
 /** People in the server whose username or nickname starts with the text. */
 export async function searchPeople(guild: Guild, search: string) {
@@ -55,6 +57,10 @@ function buildPerson(guild: Guild, userId: string) {
 		name,
 		tag: tag === userId ? "" : tag,
 		callDmsOff: CallNextUtils.areDmsOff(guild.id, userId),
+		log: PersonLogUtils.getLatest(guild.id, userId, LOG_LENGTH).map(({ text, otherId, time }) => ({
+			what: otherId ? text.replace("{other}", () => Names.get(guild, otherId).name) : text,
+			time: Number(time),
+		})),
 		queues: members.filter(member => member.userId === userId).map(member => ({
 			name: store.dbQueues().get(member.queueId).name,
 			position: members.filter(other => other.queueId === member.queueId).indexOf(member) + 1,

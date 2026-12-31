@@ -81,7 +81,7 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .card { min-width: 0; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .card ul { margin-top: 10px; }
-.card li { padding: 11px 0; border-top: 1px solid var(--line); }
+.card li, .ranking li { padding: 11px 0; border-top: 1px solid var(--line); }
 .card li, .card li > div:first-child { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .card li b { font-weight: 600; }
 .card .with-buttons { flex-direction: row; justify-content: space-between; align-items: center; gap: 12px; }
@@ -90,6 +90,13 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .row-buttons button { padding: 0 12px; font-size: 15px; }
 .card .none { margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--line); }
 .top .tabs { flex: none; }
+.card .scroll-y { max-height: 460px; overflow: auto; }
+.ranking { margin-top: 10px; }
+.card .ranking li { flex-direction: row; align-items: baseline; gap: 10px; }
+.ranking li > :first-child { flex: none; min-width: 22px; }
+.ranking .link { flex: 1; min-width: 0; }
+.ranking li > :last-child { flex: none; }
+.nothing-yet { margin-bottom: 18px; }
 .queue-tabs { margin-bottom: 18px; }
 .found { max-width: 560px; display: flex; flex-direction: column; gap: 6px; }
 .found button { width: 100%; padding: 8px 16px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
@@ -114,7 +121,15 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .heat tbody .heat-4 { background: #87a9f7; color: var(--ground); }
 .heat tbody .heat-5 { background: #c9dbff; color: var(--ground); }
 
-.log { max-width: 860px; margin-top: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.log-filters { max-width: 860px; margin: 18px 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.log-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.log-fields select { flex: 0 1 180px; min-width: 0; height: 44px; padding: 0 12px; background: var(--panel); border: 1px solid #565d96; border-radius: 8px; }
+.log + button { margin-top: 14px; }
+@media (max-width: 560px) {
+	.log-fields > * { flex: 1 1 140px; }
+	.log-fields > input[type="search"] { flex: 1 1 100%; }
+}
+.log { max-width: 860px; margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .log li { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 2px 18px; overflow-wrap: anywhere; }
 .log li + li { border-top: 1px solid var(--line); }
 .log time { flex: 0 0 120px; color: var(--muted); }
@@ -134,6 +149,7 @@ dialog .scroll { display: flex; flex-direction: column; gap: 18px; max-height: m
 dialog input:not([type="checkbox"]), dialog select { height: 46px; padding: 0 12px; background: var(--ground); border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; }
 .stack { display: flex; flex-direction: column; gap: 6px; }
 dialog .stack input { flex: none; }
+.times { gap: 18px; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 6px; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 18px; }

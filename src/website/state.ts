@@ -10,11 +10,9 @@ import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
 import { LongQueueUtils } from "../utils/long-queue.utils.ts";
 import { RestoreUtils } from "../utils/restore.utils.ts";
-import { WebsiteLogUtils } from "../utils/website-log.utils.ts";
 import { AWAY_SETTINGS, BOT_SETTINGS, describeSettings, QUEUE_SETTINGS, readSettings, textChannels } from "./settings.ts";
 
 const NAME_MS = 10 * 60_000;
-const LOG_LENGTH = 100;
 
 /** Names are looked up in the background, so a long queue doesn't hold up the page. */
 export namespace Names {
@@ -137,11 +135,6 @@ function buildState(guild: Guild, viewer: GuildMember, guilds: { id: Snowflake, 
 		guilds: guilds.map(({ id, name }) => ({ id, name })),
 		queues: [...store.dbQueues().values()].map(describeQueue),
 		waiting: new Set(members.map(member => member.userId)).size,
-		log: WebsiteLogUtils.getLatest(guild.id, LOG_LENGTH).map(({ userId, subjectId, text, time }) => ({
-			who: userId ? Names.get(guild, userId).name : "Queue Bot",
-			what: subjectId ? `${Names.get(guild, subjectId).name} ${text}` : text,
-			time: Number(time),
-		})),
 		queueFields: describeSettings(QUEUE_SETTINGS, guild),
 		botFields: describeSettings(BOT_SETTINGS, guild),
 		botSettings: readSettings(BOT_SETTINGS, store.dbGuild()),

@@ -22,6 +22,7 @@ import { CallNextUtils } from "./call-next.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { DurationUtils } from "./duration.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { ReadyCheckUtils } from "./ready-check.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
 
@@ -40,6 +41,7 @@ export namespace HoldUtils {
 	export const CANCEL_REQUEST_ID = "hold-request-cancel";
 
 	const REQUEST_MINUTES = 10n;
+	const NOT_IN_QUEUE = "Hold ended, because they're not in a queue any more";
 
 	// Lets the answer to a request be shown only to the person who asked. Lost on restart, then the channel is used.
 	const requesterInteractions = new Map<bigint, ModalInteraction>();
@@ -142,6 +144,7 @@ export namespace HoldUtils {
 			startedAt: now,
 			endsAt: now + store.dbGuild().holdMinutes * MINUTE_MS,
 		}).returning().get();
+		PersonLogUtils.add(store.guild.id, userId, "Started a hold for {other}", coveredUserId);
 		ReadyCheckUtils.markActive(store, userId);
 		updateDisplays(store, userId);
 		return hold;
@@ -203,6 +206,7 @@ export namespace HoldUtils {
 			await inter.respond("I couldn't post in this channel, so nobody was asked.");
 			return;
 		}
+		PersonLogUtils.add(store.guild.id, inter.user.id, `Asked for someone to hold their spot in ${queue.name}`);
 		await inter.respond("Asked the channel. You'll see here when someone answers.");
 	}
 
@@ -221,6 +225,7 @@ export namespace HoldUtils {
 		}
 
 		const request = claimRequest(store.guild.id, requestId);
+		PersonLogUtils.add(store.guild.id, helperId, `Offered to hold for {other} in ${request.queueName}`, request.userId);
 		const requester = userMention(request.userId);
 		const thanks = `Thanks! ${requester} knows you're coming to hold their spot in ${bold(escapeMarkdown(request.queueName))}. Go to channel ${bold(escapeMarkdown(request.gameChannel))}.`;
 		if (!isInQueue(store, helperId)) {
@@ -310,13 +315,15 @@ export namespace HoldUtils {
 		await inter.update({ content: "Hold ended. You can be called again.", components: [] });
 	}
 
-	export function endHold(store: Store, userId: Snowflake) {
+	export function endHold(store: Store, userId: Snowflake, reason?: string) {
 		const ended = db.update(HOLD_TABLE).set({ active: false }).where(and(
 			eq(HOLD_TABLE.guildId, store.guild.id),
 			eq(HOLD_TABLE.userId, userId),
 			eq(HOLD_TABLE.active, true)
 		)).returning().all();
 		if (ended.length) {
+			if (reason) PersonLogUtils.add(store.guild.id, userId, reason);
+			else PersonLogUtils.addWithActor(store, userId, store.actorId === userId ? "Ended their hold" : "Hold was ended");
 			restartActivityTimer(store.guild.id, userId);
 			updateDisplays(store, userId);
 		}
@@ -327,7 +334,9 @@ export namespace HoldUtils {
 	export function extendHold(store: Store, userId: Snowflake) {
 		const hold = getHold(store.guild.id, userId);
 		if (!hold) return;
-		return db.update(HOLD_TABLE).set({ endsAt: hold.endsAt + store.dbGuild().holdMinutes * MINUTE_MS }).where(eq(HOLD_TABLE.id, hold.id)).returning().get();
+		const { holdMinutes } = store.dbGuild();
+		PersonLogUtils.addWithActor(store, userId, `Was given ${holdMinutes} more minutes for their hold`);
+		return db.update(HOLD_TABLE).set({ endsAt: hold.endsAt + holdMinutes * MINUTE_MS }).where(eq(HOLD_TABLE.id, hold.id)).returning().get();
 	}
 
 	/** Holds from the last 30 days, newest first. */
@@ -337,7 +346,7 @@ export namespace HoldUtils {
 
 	/** Someone who isn't in a queue any more has no place to keep. Without this, the hold would still be there when they join again. */
 	export function endHoldIfNotInQueue(store: Store, userId: Snowflake) {
-		if (getHold(store.guild.id, userId) && !isInQueue(store, userId)) endHold(store, userId);
+		if (getHold(store.guild.id, userId) && !isInQueue(store, userId)) endHold(store, userId, NOT_IN_QUEUE);
 	}
 
 	/** They were busy covering for someone, so that time doesn't count as being inactive. */
@@ -354,6 +363,7 @@ export namespace HoldUtils {
 				.where(and(eq(MEMBER_TABLE.guildId, hold.guildId), eq(MEMBER_TABLE.userId, hold.userId))).get());
 		for (const hold of expired) {
 			db.update(HOLD_TABLE).set({ active: false }).where(eq(HOLD_TABLE.id, hold.id)).run();
+			PersonLogUtils.add(hold.guildId, hold.userId, hold.endsAt <= now ? "Hold ran out" : NOT_IN_QUEUE);
 			restartActivityTimer(hold.guildId, hold.userId);
 			const guild = await ClientUtils.getGuild(hold.guildId);
 			if (guild) updateDisplays(new Store(guild), hold.userId);

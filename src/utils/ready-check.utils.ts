@@ -24,6 +24,7 @@ import { CallNextUtils } from "./call-next.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
+import { PersonLogUtils } from "./person-log.utils.ts";
 import { StatisticsUtils } from "./statistics.utils.ts";
 import { escapeMarkdown, queuesMention } from "./string.utils.ts";
 
@@ -119,6 +120,8 @@ export namespace ReadyCheckUtils {
 				.set({ messageChannelId: message.channelId, messageId: message.id })
 				.where(eq(READY_CHECK_TABLE.id, check.id)).returning().get();
 			if (!updated) await message.delete().catch(() => null);
+			const attempts = getAttempts(queues);
+			PersonLogUtils.add(guild.id, userId, `Was sent an activity check${attempts > 1n ? ` (${attempt} of ${attempts})` : ""}`);
 		}
 		catch (error) {
 			// Never remove someone who wasn't asked
@@ -155,7 +158,9 @@ export namespace ReadyCheckUtils {
 				by: { userId },
 				force: true,
 				quiet: true,
+				skipPersonLog: true,
 			});
+			PersonLogUtils.add(guildId, userId, `Missed ${check.attempt > 1n ? `${check.attempt} activity checks` : "the activity check"} and was removed from ${queues.map(queue => queue.name).join(", ")}`);
 			await StatisticsUtils.recordMissed(store, MissedType.ReadyCheck, userId, queues);
 			const text = `didn't answer ${check.attempt > 1n ? `${check.attempt} ready checks in a row` : "the ready check"}, so you were removed from ${queuesMention(queues)}. You can join again any time.`;
 			const jsMember = await store.jsMember(userId);
@@ -193,6 +198,7 @@ export namespace ReadyCheckUtils {
 		const content = !isWaiting ? "You're not in any queues any more."
 			: action === HERE_ID ? "Thanks, you've kept your spot."
 				: "You've left all your queues.";
+		if (isWaiting && action === HERE_ID) PersonLogUtils.add(guildId, userId, "Answered the activity check");
 
 		if (inter.guild) {
 			await inter.reply({ content, ephemeral: true });

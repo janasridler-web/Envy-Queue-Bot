@@ -149,6 +149,7 @@ dialog .scroll { display: flex; flex-direction: column; gap: 18px; max-height: m
 dialog input:not([type="checkbox"]), dialog select { height: 46px; padding: 0 12px; background: var(--ground); border: 1px solid var(--field-line); border-radius: 8px; min-width: 0; }
 .stack { display: flex; flex-direction: column; gap: 6px; }
 dialog .stack input { flex: none; }
+.times { gap: 18px; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 6px; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 18px; }

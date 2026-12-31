@@ -493,7 +493,7 @@ const card = (title, rows, empty, describe) => h("section", { class: "card" },
 // ====================================================================
 
 const LISTS = {
-	Priority: { title: "Priority", hint: "These people go ahead of everyone else. Lower numbers go first.", empty: "Nobody has priority." },
+	Priority: { title: "Priority", hint: "These people go ahead of everyone else, all the time or at certain times. Lower numbers go first.", empty: "Nobody has priority." },
 	Blacklist: { title: "Blacklist", hint: "These people can't join.", empty: "Nobody is blocked." },
 	Whitelist: { title: "Whitelist", hint: "If anyone is on this list, only they can join.", empty: "Everyone can join." },
 };
@@ -511,7 +511,9 @@ function accessPage() {
 		text: [
 			h("b", {}, row.name),
 			inQueue(row),
+			row.times && h("span", { class: "small" }, describeTimes(row.times)),
 			h("span", { class: "muted small" }, [
+				row.times && (row.isOn ? "on now" : "off now"),
 				row.isRole ? "Role" : row.tag && `@${row.tag}`,
 				kind === "Priority" && `order ${row.order}`,
 				row.scheduled && "added by a schedule",
@@ -519,15 +521,15 @@ function accessPage() {
 			].filter(Boolean).join(", ")),
 		],
 		edit: kind === "Priority" && (() => openAccess(kind, row)),
-		remove: { type: `remove${kind}`, id: row.id },
+		remove: { type: row.times ? "removeTimes" : `remove${kind}`, id: row.id },
 	}));
 
 	return h("main", {},
 		h("div", { class: "top" }, h("div", {}, h("h1", {}, "Access and schedules"), h("p", { class: "muted" }, "Who goes first, who can join, who runs the bot, and what happens by itself."))),
 		h("div", { class: "tabs queue-tabs", role: "group", "aria-label": "Queue" }, pick(null, "All queues"), state.queues.map(queue => pick(queue.id, queue.name))),
 		h("div", { class: "cards" },
-			listCard("Priority", access.priority),
-			accessCard("Schedules", "These run by themselves at the times shown.", () => openSchedule(), shown(access.schedules), "Nothing is scheduled.", row => ({
+			listCard("Priority", [...access.priority, ...access.times].sort((a, b) => a.order - b.order)),
+			accessCard("Schedules", "These run by themselves at the times shown. For a role that should have priority at certain times, use Priority.", () => openSchedule(), shown(access.schedules), "Nothing is scheduled.", row => ({
 				label: `${row.what} in ${queueName(row.queueId)}`,
 				text: [
 					h("b", {}, row.what + (row.who ? `: ${row.who}` : "")),
@@ -580,8 +582,60 @@ function readCron(cron) {
 function describeWhen(row) {
 	const simple = readCron(row.cron);
 	if (!simple) return row.when;
-	const time = new Date(`2020-01-01T${simple.time}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-	return `${simple.days.length === 7 ? "Every day" : simple.days.map(index => DAY_NAMES[index]).join(", ")} at ${time}`;
+	return `${listDays(simple.days)} at ${clockTime(simple.time)}`;
+}
+
+const clockTime = time => new Date(`2020-01-01T${time}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const listDays = days => (days.length === 7 ? "Every day" : days.map(index => DAY_NAMES[index]).join(", "));
+const LATER = ["the same day", "the next day", "2 days later", "3 days later", "4 days later", "5 days later", "6 days later", "7 days later"];
+
+function describeTimes({ days, start, end, later, timezone }) {
+	const zone = timezoneName(timezone);
+	if (days.length === 1 && later) return `${DAY_NAMES[days[0]]} ${clockTime(start)} to ${DAY_NAMES[(days[0] + later) % 7]} ${clockTime(end)} (${zone})`;
+	return `${listDays(days)}, ${clockTime(start)} to ${clockTime(end)}${later ? ` ${LATER[later]}` : ""} (${zone})`;
+}
+
+function dayPicker(days) {
+	const boxes = DAY_NAMES.map((name, index) => h("input", { type: "checkbox", value: index, checked: days.includes(index) }));
+	return {
+		get: () => boxes.filter(box => box.checked).map(box => Number(box.value)),
+		element: h("fieldset", {}, h("legend", {}, "Days"), h("div", { class: "checks" }, boxes.map((box, index) => h("label", {}, box, DAY_NAMES[index]))),
+			button("Every day", () => boxes.forEach(box => { box.checked = true; }), { class: "small-button" })),
+	};
+}
+
+function timezoneSelect(chosen) {
+	// A new one starts with the timezone of whoever is adding it
+	const own = Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase();
+	const zone = chosen ?? (access.timezones.some(([id]) => id === own) ? own : access.defaultTimezone);
+	return h("select", {}, access.timezones.map(([value, label]) => h("option", { value, selected: value === zone }, label)));
+}
+
+const channelSelect = chosen => h("select", {}, access.channels.map(([value, label]) => h("option", { value, selected: value === (chosen ?? "") }, label)));
+
+/** Priority all the time, or between a start and an end on some days. */
+function timesPicker(times) {
+	const mode = h("select", { onchange: () => update() },
+		h("option", { value: "always", selected: !times }, "All the time"), h("option", { value: "times", selected: Boolean(times) }, "Only at certain times"));
+	const days = dayPicker(times?.days ?? []);
+	const start = h("input", { type: "time", value: times?.start ?? "18:00", onchange: () => update() });
+	const end = h("input", { type: "time", value: times?.end ?? "22:00", onchange: () => update() });
+	const later = h("select", { "aria-label": "Which day it ends" }, LATER.map((label, index) => h("option", { value: index, selected: index === (times?.later ?? 0) }, label)));
+	const timezone = timezoneSelect(times?.timezone);
+	const channel = channelSelect(times?.channelId);
+	const fields = h("div", { class: "stack times" }, days.element, labelled("Starts at", start),
+		h("div", { class: "stack" }, labelled("Ends at", end), later, h("span", { class: "muted small" }, "For a whole weekend, tick Fri and choose 2 days later")),
+		labelled("Timezone", timezone), labelled("Post a message when it starts and ends", channel));
+	function update() {
+		fields.hidden = mode.value === "always";
+		// Ending at 2am means the next day
+		if (later.value === "0" && end.value && end.value <= start.value) later.value = "1";
+	}
+	update();
+	return {
+		element: h("div", { class: "stack times" }, labelled("When", mode), fields),
+		get: () => (mode.value === "always" ? null : { days: days.get(), start: start.value, end: end.value, later: Number(later.value), timezone: timezone.value, channelId: channel.value }),
+	};
 }
 
 /** A role from a list, or a person to search for. `value` is what goes to the bot. */
@@ -633,27 +687,37 @@ const labelled = (label, input, hint) => h("label", { class: "stack" }, h("span"
 
 /** Adds to one of the lists, or changes someone's priority. */
 function openAccess(kind, row) {
-	const subject = !row && subjectPicker();
+	const isPriority = kind === "Priority";
+	const subject = subjectPicker(row);
 	const queues = !row && kind !== "Admin" && queuePicker();
-	const order = kind === "Priority" && orderInput(row?.order);
+	const order = isPriority && orderInput(row?.order);
 	const reason = kind !== "Admin" && reasonInput(row?.reason);
+	const times = isPriority && timesPicker(row?.times);
+	// The same role often has the same times in several queues
+	const describe = other => JSON.stringify([other.subjectId, other.isRole, other.times, other.order, other.reason]);
+	const others = row?.times ? access.times.filter(other => other.id !== row.id && describe(other) === describe(row)) : [];
+	const alsoOthers = h("input", { type: "checkbox" });
 	openDialog({
 		title: row ? `Priority of ${row.name}` : { Priority: "Give priority", Blacklist: "Block someone", Whitelist: "Add to the whitelist", Admin: "Add a bot admin" }[kind],
 		submitLabel: row ? "Save" : kind === "Blacklist" ? "Block" : "Add",
-		content: [
+		content: h("div", { class: "scroll" },
 			kind === "Blacklist" && h("p", {}, "They're removed straight away if they're waiting in these queues."),
 			kind === "Whitelist" && h("p", {}, "Once a queue has a whitelist, nobody else can join it. People already waiting stay."),
 			kind === "Admin" && h("p", {}, "They can use every admin command and this website."),
-			subject?.element,
+			subject.element,
 			queues?.element,
+			others.length > 0 && h("div", { class: "checks" }, h("label", {}, alsoOthers,
+				`Also change it in ${others.map(other => state.queues.find(queue => queue.id === other.queueId)?.name).join(", ")}, where it's the same`)),
+			times?.element,
 			order && labelled("Order", order, "Lower numbers go first"),
-			reason && labelled("Reason (optional)", reason),
-		].filter(Boolean),
+			reason && labelled("Reason (optional)", reason)
+		),
 		onsubmit: showError => act({
 			type: `${row ? "save" : "add"}${kind}`,
-			id: row?.id,
-			...subject?.value,
+			...(row?.times ? { windowIds: [row, ...(alsoOthers.checked ? others : [])].map(({ id }) => id) } : { id: row?.id }),
+			...subject.value,
 			queueIds: queues ? queues.get() : undefined,
+			times: times ? times.get() : undefined,
 			order: order ? order.value : undefined,
 			reason: reason ? reason.value : undefined,
 		}, showError),
@@ -670,32 +734,27 @@ function openSchedule(row) {
 	const command = h("select", { onchange: () => update() }, access.commands.map(([value, label]) => h("option", { value, selected: value === row?.command }, label)));
 
 	const time = h("input", { type: "time", value: simple?.time ?? "18:00" });
-	const dayBoxes = DAY_NAMES.map((name, index) => h("input", { type: "checkbox", value: index, checked: simple?.days.includes(index) ?? false }));
-	const everyDay = button("Every day", () => dayBoxes.forEach(box => { box.checked = true; }), { class: "small-button" });
+	const days = dayPicker(simple?.days ?? []);
 	const custom = h("input", { type: "text", maxlength: 100, value: row?.cron ?? "", placeholder: "0 18 * * 5" });
-	const dayFields = h("fieldset", {}, h("legend", {}, "Days"), h("div", { class: "checks" }, dayBoxes.map((box, index) => h("label", {}, box, DAY_NAMES[index]))), everyDay);
 	const timeRow = labelled("Time", time);
 	const customRow = labelled("Custom schedule", custom, "Five parts: minute, hour, day, month, weekday");
 	const mode = h("select", { onchange: () => update() },
 		h("option", { value: "simple", selected: Boolean(simple) }, "On days of the week"), h("option", { value: "custom", selected: !simple }, "Custom (cron)"));
 
-	// A new one starts with the timezone of whoever is adding it
-	const own = Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase();
-	const zone = row?.timezone ?? (access.timezones.some(([id]) => id === own) ? own : access.defaultTimezone);
-	const timezone = h("select", {}, access.timezones.map(([value, label]) => h("option", { value, selected: value === zone }, label)));
-	const channel = h("select", {}, access.channels.map(([value, label]) => h("option", { value, selected: value === (row?.channelId ?? "") }, label)));
+	const timezone = timezoneSelect(row?.timezone);
+	const channel = channelSelect(row?.channelId);
 
 	function update() {
 		subject.element.hidden = !command.value.startsWith("prioritize");
 		orderRow.hidden = command.value !== "prioritize_add";
-		dayFields.hidden = timeRow.hidden = mode.value !== "simple";
+		days.element.hidden = timeRow.hidden = mode.value !== "simple";
 		customRow.hidden = mode.value === "simple";
 	}
 	update();
 
 	function getCron() {
 		if (mode.value !== "simple") return custom.value;
-		const chosen = dayBoxes.filter(box => box.checked).map(box => box.value);
+		const chosen = days.get();
 		const [hour, minute] = time.value.split(":").map(Number);
 		return chosen.length && time.value ? `${minute} ${hour} * * ${chosen.length === 7 ? "*" : chosen.join(",")}` : "";
 	}
@@ -709,7 +768,7 @@ function openSchedule(row) {
 			orderRow,
 			queues?.element,
 			labelled("When", mode),
-			dayFields, timeRow, customRow,
+			days.element, timeRow, customRow,
 			labelled("Timezone", timezone),
 			labelled("Post a message in", channel, "Not every action has a message"),
 			labelled("Reason (optional)", reason)

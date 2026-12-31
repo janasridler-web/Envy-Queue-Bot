@@ -1095,3 +1095,103 @@ test("website: filters in the change log", async () => {
 	const page = await getPage(session, "log?type=missed"); assert.deepEqual([page.total, page.entries.length], [231, 100]);
 	assert.deepEqual([(await what("type=missed&pages=3")).length, (await what("type=missed&pages=x")).length, (await what("type=missed&pages=3&search=echopus")).length], [231, 100, 230]);
 });
+
+test("priority times: reading, writing and checking them", async () => {
+	const { findWindows, isActive, isOverlapping, toCrons } = await import("../src/website/priority-times.ts");
+	const times = (days: number[], start: string, end: string, later = 0) => ({ days, start, end, later, timezone: "america/chicago" });
+	const row = (id: number, command: string, cron: string, timezone = "america/chicago"): any => ({ id: BigInt(id), command, cron, timezone });
+	const read = (...rows: any[]) => findWindows(rows).map(window => window.times);
+
+	const all = [0, 1, 2, 3, 4, 5, 6];
+	for (const sample of [times([5], "18:00", "22:00", 2), times([5, 6], "20:30", "02:05", 1), times(all, "09:00", "10:00"), times(all, "18:00", "02:00", 1), times([1, 3], "00:00", "23:59")]) {
+		const crons = toCrons(sample);
+		assert.deepEqual(read(row(1, "prioritize_add", crons.add), row(2, "prioritize_remove", crons.remove)), [sample]);
+	}
+	assert.deepEqual(toCrons(times([5, 6], "20:30", "02:05", 1)), { add: "30 20 * * 5,6", remove: "5 2 * * 0,6" });
+	assert.deepEqual(read(row(1, "prioritize_add", "0 18 * * MON-FRI"), row(2, "prioritize_remove", "0 22 * * 1-5")), [times([1, 2, 3, 4, 5], "18:00", "22:00")], "written by hand");
+	assert.equal(read(row(1, "prioritize_add", "0 18 * * 1"), row(2, "prioritize_remove", "0 22 * * 1", "europe/london")).length, 0);
+	assert.equal(read(row(1, "prioritize_add", "*/5 * * * *"), row(2, "prioritize_remove", "0 22 * * 1")).length, 0);
+	assert.equal(read(row(1, "prioritize_add", "0 18 * * 1")).length, 0, "nothing takes it away");
+	assert.deepEqual(read(row(1, "prioritize_add", "0 8 * * 1"), row(2, "prioritize_remove", "0 22 * * 1"), row(3, "prioritize_add", "0 18 * * 1"), row(4, "prioritize_remove", "0 9 * * 1")).map(t => [t.start, t.end]), [["08:00", "09:00"], ["18:00", "22:00"]]);
+
+	assert.equal(isOverlapping([times([5, 6], "18:00", "19:00", 1)]), true);
+	assert.equal(isOverlapping([times([5], "18:00", "18:00", 7)]), true, "that's all the time");
+	assert.equal(isOverlapping([times([1], "18:00", "20:00"), times([1], "20:00", "21:00")]), true, "they touch");
+	assert.equal(isOverlapping([times([6], "18:00", "02:00", 1), times([0], "03:00", "04:00")]), false);
+
+	// Friday Jan 1 2027 at 18:00 in Chicago is midnight UTC
+	const weekend = times([5], "18:00", "22:00", 2);
+	const at = (iso: string) => isActive(weekend, new Date(iso));
+	assert.deepEqual([at("2027-01-01T23:59:00Z"), at("2027-01-02T00:00:00Z"), at("2027-01-03T12:00:00Z"), at("2027-01-04T03:59:00Z"), at("2027-01-04T04:00:00Z")], [false, true, true, true, false]);
+	assert.equal(isActive(times([6], "23:00", "01:00", 1), new Date("2027-01-03T06:30:00Z")), true, "from Saturday into Sunday");
+});
+
+test("website: priority at certain times", async () => {
+	const OTHER = "700000000000000002"; guild.roles.cache.set(OTHER, role(OTHER, "Vets"));
+	const { session } = await logIn("1");
+	const page = () => getPage(session, "access");
+	const on = { days: [0, 1, 2, 3, 4, 5, 6], start: "00:00", end: "23:59", later: 0, timezone: "america/chicago", channelId: "" };
+	const today = new Date(Date.now()).getUTCDay(); const farDay = (today + 3) % 7;
+	const off = { ...on, days: [farDay], start: "10:00", end: "12:00" };
+	const give = { type: "addPriority", subjectId: VIP, isRole: true, queueIds: ["1", "2"], order: 3, reason: "Weekend" };
+	member("12").roles.cache.set(VIP, {}); member("13").roles.cache.set(OTHER, {});
+	for (const u of ["10", "11", "12", "13"]) await join(u);
+
+	assert.match((await siteAct(session, { ...give, times: { ...on, days: [] } })).error, /at least one day/);
+	assert.match((await siteAct(session, { ...give, times: { ...on, end: "" } })).error, /starts and ends/);
+	assert.match((await siteAct(session, { ...give, times: { ...on, start: "12:00", end: "11:00" } })).error, /end after it starts/);
+	assert.match((await siteAct(session, { ...give, times: { ...on, end: "05:00", later: 1 } })).error, /still be on/);
+	assert.match((await siteAct(session, { ...give, times: { ...on, timezone: "Mars" } })).error, /timezone/);
+	assert.match((await siteAct(session, { ...give, times: { ...on, channelId: "999" } })).error, /can't post/);
+	assert.equal((await page()).times.length, 0, "nothing was saved");
+
+	// it applies straight away if it should be on now
+	assert.match((await siteAct(session, { ...give, times: on })).message, /Gave the Elite role priority at certain times in Duskmanders, Echopus/); await settle();
+	assert.deepEqual(waiting(1), ["12", "10", "11", "13"]);
+	let access = await page();
+	assert.deepEqual(access.times.map((row: any) => [row.name, row.queueId, row.order, row.reason, row.isOn, row.times]), [["Elite", "1", 3, "Weekend", true, on], ["Elite", "2", 3, "Weekend", true, on]]);
+	assert.deepEqual([access.priority, access.schedules], [[], []], "listed once, not three times");
+	assert.match((await siteAct(session, { ...give, times: off })).error, /at some of those times/);
+	assert.match((await siteAct(session, { ...give, queueIds: ["1"] })).error, /already/);
+
+	// other role, both queues at once
+	const save = { type: "savePriority", subjectId: OTHER, isRole: true, order: 1, reason: "", times: on, windowIds: access.times.map((row: any) => row.id) };
+	assert.match((await siteAct(session, save)).message, /Changed the priority of the Vets role in Duskmanders, Echopus/); await settle();
+	assert.deepEqual(waiting(1), ["13", "10", "11", "12"]);
+	assert.match((await siteAct(session, save)).error, /isn't there/, "the old ids are gone");
+
+	// moving it to another day turns it off now, then all the time turns it on
+	access = await page(); const [first] = access.times;
+	await siteAct(session, { ...save, windowIds: [first.id], times: off }); await settle();
+	assert.deepEqual(waiting(1), ["10", "11", "12", "13"]);
+	access = await page(); assert.deepEqual(access.times.map((row: any) => [row.queueId, row.isOn]).sort(), [["1", false], ["2", true]]);
+	const moved = access.times.find((row: any) => row.queueId === "1");
+	await siteAct(session, { ...save, windowIds: [moved.id], times: null }); await settle();
+	access = await page(); assert.deepEqual([waiting(1)[0], access.times.length, access.priority.map((row: any) => [row.name, row.scheduled])], ["13", 1, [["Vets", false]]]);
+	assert.match((await siteAct(session, { ...give, subjectId: OTHER, queueIds: ["1"], times: off })).error, /all the time/);
+
+	// and back to certain times, for another role
+	await siteAct(session, { type: "savePriority", id: access.priority[0].id, subjectId: VIP, isRole: true, order: 2, reason: "", times: on }); await settle();
+	access = await page(); assert.deepEqual([waiting(1)[0], access.priority], ["12", []]);
+
+	// removing it, and undo
+	const elite = access.times.find((row: any) => row.queueId === "1");
+	const removed = await siteAct(session, { type: "removeTimes", id: elite.id }); await settle();
+	assert.deepEqual([waiting(1), (await page()).times.length], [["10", "11", "12", "13"], 1]);
+	await siteAct(session, removed.undo); await settle();
+	assert.deepEqual([waiting(1)[0], (await page()).times.find((row: any) => row.queueId === "1").times], ["12", on]);
+
+	// the bot's own schedules do the rest
+	const [, removeId] = (await page()).times.find((row: any) => row.queueId === "1").id.split("-");
+	await ScheduleUtils.executeScheduledCommand(G, BigInt(removeId)); await settle();
+	assert.deepEqual([waiting(1)[0], (await page()).times.find((row: any) => row.queueId === "1").isOn], ["10", false]);
+
+	// an entry with only one half still shows under Schedules, and isn't cut short
+	await siteAct(session, { type: "addSchedule", command: "prioritize_add", cron: "*/7 * * * *", timezone: "america/chicago", subjectId: OTHER, isRole: true, order: 5, queueIds: ["1"], channelId: "", reason: "" });
+	assert.deepEqual((await page()).schedules.map((row: any) => row.who), ["Vets"]);
+	assert.ok((await getLog(session, "type=access")).length > 5);
+
+	for (const { id } of (await page()).times) await siteAct(session, { type: "removeTimes", id });
+	for (const { id } of (await page()).schedules) await siteAct(session, { type: "removeSchedule", id });
+	member("12").roles.cache.clear(); member("13").roles.cache.clear(); guild.roles.cache.delete(OTHER);
+});

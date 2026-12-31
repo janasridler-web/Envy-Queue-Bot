@@ -1,7 +1,7 @@
 import cronstrue from "cronstrue";
 import type { Guild, GuildMember, Role, Snowflake } from "discord.js";
 
-import type { DbAdmin, DbQueue, DbSchedule } from "../db/schema.ts";
+import type { DbAdmin, DbPrioritized, DbQueue, DbSchedule } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
 import { MemberRemovalReason, ScheduleCommand } from "../types/db.types.ts";
 import { LOWER_TIMEZONES, TIMEZONES } from "../types/misc.types.ts";
@@ -14,6 +14,7 @@ import { ScheduleUtils } from "../utils/schedule.utils.ts";
 import { isPrioritySchedule } from "../utils/schedule-priority.utils.ts";
 import { WhitelistUtils } from "../utils/whitelist.utils.ts";
 import { type Action, ActionError, type Context, getPostableChannel, record, toId, toUserId } from "./context.ts";
+import { findWindows, isActive, isOverlapping, isPositive, type PriorityTimes, type PriorityWindow, toCrons } from "./priority-times.ts";
 import { roles, textChannels } from "./settings.ts";
 import { Names } from "./state.ts";
 
@@ -46,6 +47,9 @@ function buildAccess(guild: Guild) {
 	const describe = (row: { id: bigint } & Subject) => ({ id: String(row.id), isRole: row.isRole, subjectId: row.subjectId, ...describeSubject(guild, row) });
 	const list = (rows: Iterable<{ id: bigint, queueId: bigint, reason?: string } & Subject>) =>
 		[...rows].map(row => ({ ...describe(row), queueId: String(row.queueId), reason: row.reason ?? "" }));
+	const windows = getWindows(store);
+	const paired = new Set(windows.flatMap(({ add, remove }) => [add.id, remove.id]));
+	const isInWindows = (row: DbPrioritized) => row.isScheduled && windows.some(({ add }) => isSameTarget(add, row));
 
 	return {
 		roles: roles(guild).slice(1), // without "None"
@@ -54,14 +58,22 @@ function buildAccess(guild: Guild) {
 		defaultTimezone: process.env.DEFAULT_SCHEDULE_TIMEZONE,
 		channels: textChannels("Don't post anything")(guild),
 		admins: [...store.dbAdmins().values()].map(describe),
-		priority: [...store.dbPrioritized().values()].sort((a, b) => Number(a.priorityOrder - b.priorityOrder)).map(row => ({
+		// Priority at certain times is one entry here, instead of two schedules and an entry that comes and goes
+		times: windows.map(({ add, remove, times }) => ({
+			...list([add])[0],
+			id: `${add.id}-${remove.id}`,
+			order: Number(add.priorityOrder),
+			times: { ...times, channelId: add.messageChannelId ?? "" },
+			isOn: store.dbPrioritized().some(row => isSameTarget(add, row)),
+		})),
+		priority: [...store.dbPrioritized().values()].filter(row => !isInWindows(row)).sort((a, b) => Number(a.priorityOrder - b.priorityOrder)).map(row => ({
 			...list([row])[0],
 			order: Number(row.priorityOrder),
 			scheduled: row.isScheduled,
 		})),
 		blacklist: list(store.dbBlacklisted().values()),
 		whitelist: list(store.dbWhitelisted().values()),
-		schedules: [...store.dbSchedules().values()].map(row => ({
+		schedules: [...store.dbSchedules().values()].filter(row => !paired.has(row.id)).map(row => ({
 			id: String(row.id),
 			queueId: String(row.queueId),
 			command: row.command,
@@ -102,6 +114,7 @@ export const ACCESS_ACTIONS: Record<string, Action> = {
 	addPriority,
 	savePriority,
 	removePriority,
+	removeTimes,
 	addBlacklist,
 	removeBlacklist,
 	addWhitelist,
@@ -168,23 +181,159 @@ function getUndo(type: string, row: { queueId: bigint, reason?: string } & Subje
 	return { type, subjectId: row.subjectId, isRole: row.isRole, queueIds: [String(row.queueId)], reason: row.reason ?? "", ...extra };
 }
 
-async function addPriority(context: Context) {
-	const { store } = context;
-	const { subject, name } = await getSubject(context);
-	const order = getOrder(context);
-	const queues = withoutExisting(getQueues(context), store.dbPrioritized(), subject.id, name);
-	PriorityUtils.insertPrioritized(store, queues, [subject], order, getReason(context));
-	record(context, `gave ${name} priority in ${listQueues(queues)}`);
-	return { message: `Gave ${name} priority in ${listQueues(queues)}` };
+const isSameTarget = (a: { queueId: bigint } & Subject, b: { queueId: bigint } & Subject) =>
+	a.queueId === b.queueId && a.subjectId === b.subjectId && a.isRole === b.isRole;
+
+/** Everyone's priority at certain times, or only for one role or person in one queue. */
+function getWindows(store: Store, target?: { queueId: bigint } & Subject) {
+	const groups = new Map<string, DbSchedule[]>();
+	for (const row of store.dbSchedules().values()) {
+		if (!isPrioritySchedule(row.command) || (target && !isSameTarget(row, target))) continue;
+		const key = `${row.queueId}:${row.subjectId}:${row.isRole}`;
+		groups.set(key, [...(groups.get(key) ?? []), row]);
+	}
+	return [...groups.values()].flatMap(findWindows);
 }
 
-async function savePriority(context: Context) {
+/** Schedules only do something at the moment they're due, so this puts priority right after a change halfway through. */
+async function applyTimes(store: Store, queue: DbQueue, subject: Subject) {
+	const target = { ...subject, queueId: queue.id };
+	const entry = store.dbPrioritized().find(row => isSameTarget(row, target));
+	if (entry && !entry.isScheduled) return;
+	const windows = getWindows(store, target);
+	const current = windows.find(({ times }) => isActive(times))?.add;
+	if (current && !entry) {
+		await PriorityUtils.applyScheduledPriority(store, queue, current, true, current.reason);
+	}
+	else if (current) {
+		PriorityUtils.updatePrioritized(store, [entry.id], { priorityOrder: current.priorityOrder, reason: current.reason });
+	}
+	else if (entry) {
+		// Another schedule, which isn't a simple time and days, may have added it
+		const others = store.dbSchedules().filter(row => row.command === ScheduleCommand.PrioritizeAdd && isSameTarget(row, target));
+		if (others.size <= windows.length) await PriorityUtils.applyScheduledPriority(store, queue, { ...subject, priorityOrder: null }, false);
+	}
+}
+
+/** Undefined means all the time. */
+async function readTimes(context: Context): Promise<PriorityTimes & { channelId: Snowflake | null } | undefined> {
+	const sent = context.body.times;
+	if (!sent) return;
+	const days = [0, 1, 2, 3, 4, 5, 6].filter(day => Array.isArray(sent.days) && sent.days.includes(day));
+	const isTime = (time: unknown) => typeof time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+	if (!days.length) throw new ActionError("Choose at least one day.");
+	if (!isTime(sent.start) || !isTime(sent.end)) throw new ActionError("Fill in when it starts and ends.");
+	if (!LOWER_TIMEZONES.includes(sent.timezone)) throw new ActionError("Choose a timezone from the list.");
+	if (!Number.isInteger(sent.later) || sent.later < 0 || sent.later > 7) throw new ActionError("Choose which day it ends.");
+	const times = { days, start: sent.start, end: sent.end, later: sent.later, timezone: sent.timezone };
+	if (!isPositive(times)) throw new ActionError("It needs to end after it starts. If it ends after midnight, choose the next day.");
+	if (isOverlapping([times])) throw new ActionError("It would still be on when it starts again. Make it shorter, or choose fewer days.");
+	return { ...times, channelId: sent.channelId ? (await getPostableChannel(context, String(sent.channelId))).id : null };
+}
+
+/**
+ * Gives priority, all the time or at certain times. `replacing` is what's being edited, which goes away.
+ * Everything is checked before anything is changed.
+ */
+async function setPriority(context: Context, queues: DbQueue[], replacing: { entries: DbPrioritized[], windows: PriorityWindow[] } = { entries: [], windows: [] }) {
 	const { store } = context;
+	const { subject, name } = await getSubject(context);
+	const target = { subjectId: subject.id, isRole: Boolean(context.body.isRole) };
+	const order = getOrder(context);
+	const reason = getReason(context);
+	const times = await readTimes(context);
+
+	const oldSchedules = new Set(replacing.windows.flatMap(({ add, remove }) => [add.id, remove.id]));
+	const oldEntries = new Set(replacing.entries.map(({ id }) => id));
+	for (const queue of queues) {
+		const inQueue = { ...target, queueId: queue.id };
+		const who = `${capitalize(name)} already has priority in ${queue.name}`;
+		const entry = store.dbPrioritized().find(row => isSameTarget(row, inQueue) && !oldEntries.has(row.id));
+		const windows = getWindows(store, inQueue).filter(({ add }) => !oldSchedules.has(add.id));
+		if (entry && !entry.isScheduled) throw new ActionError(`${who} all the time. Edit or remove that instead.`);
+		if (!times && (windows.length || (entry && !replacing.windows.length))) throw new ActionError(`${who} at certain times. Edit or remove that instead.`);
+		if (times) {
+			if (isOverlapping([times, ...windows.map(window => window.times)])) throw new ActionError(`${who} at some of those times. Choose times that don't touch.`);
+			const crons = toCrons(times);
+			const isTaken = store.dbSchedules().some(row => isSameTarget(row, inQueue) && !oldSchedules.has(row.id) && row.timezone === times.timezone
+				&& row.cron === (row.command === ScheduleCommand.PrioritizeAdd ? crons.add : crons.remove));
+			if (isTaken) throw new ActionError(`There's already a schedule for ${name} at one of those times in ${queue.name}. Look under Schedules.`);
+		}
+	}
+
+	if (oldSchedules.size) ScheduleUtils.deleteSchedules(store.guild.id, [...oldSchedules], store);
+	if (oldEntries.size) PriorityUtils.deletePrioritized(store, [...oldEntries]);
+	for (const { add } of replacing.windows) await applyTimes(store, store.dbQueues().get(add.queueId), add);
+
+	if (times) {
+		const { channelId, timezone } = times;
+		const crons = toCrons(times);
+		const shared = { guildId: store.guild.id, timezone, messageChannelId: channelId, reason, ...target };
+		ScheduleUtils.insertSchedules(store, queues, { ...shared, command: ScheduleCommand.PrioritizeAdd, cron: crons.add, priorityOrder: order });
+		ScheduleUtils.insertSchedules(store, queues, { ...shared, command: ScheduleCommand.PrioritizeRemove, cron: crons.remove });
+		for (const queue of queues) await applyTimes(store, queue, target);
+	}
+	else {
+		PriorityUtils.insertPrioritized(store, queues, [subject], order, reason);
+	}
+	return { name, at: times ? " at certain times" : "" };
+}
+
+async function addPriority(context: Context) {
+	const { store, body } = context;
+	const { subject, name } = await getSubject(context);
+	const chosen = getQueues(context);
+	// Another time for the same role is fine, but it can't have priority all the time twice
+	const queues = body.times ? chosen : withoutExisting(chosen, store.dbPrioritized(), subject.id, name);
+	const { at } = await setPriority(context, queues);
+	record(context, `gave ${name} priority${at} in ${listQueues(queues)}`);
+	return { message: `Gave ${name} priority${at} in ${listQueues(queues)}` };
+}
+
+/** `id` is an entry, or `windowIds` are times. */
+async function savePriority(context: Context) {
+	const { store, body } = context;
+	if (body.windowIds) {
+		const ids = Array.isArray(body.windowIds) ? body.windowIds.map(String) : [];
+		const windows = getWindows(store).filter(({ add, remove }) => ids.includes(`${add.id}-${remove.id}`));
+		if (!windows.length || windows.length !== new Set(ids).size) throw new ActionError("That isn't there any more.");
+		const queues = [...store.dbQueues().values()].filter(queue => windows.some(({ add }) => add.queueId === queue.id));
+		if (queues.length !== windows.length) throw new ActionError("Choose one time for each queue.");
+		return await replacePriority(context, queues, { entries: [], windows });
+	}
+
 	const row = getRow(store.dbPrioritized(), context);
+	const queue = store.dbQueues().get(row.queueId);
+	const isSameSubject = !body.subjectId || (body.subjectId === row.subjectId && Boolean(body.isRole) === row.isRole);
+	if (!isSameSubject || body.times) return await replacePriority(context, [queue], { entries: [row], windows: [] });
+
 	const name = getRowName(context, row);
 	PriorityUtils.updatePrioritized(store, [row.id], { priorityOrder: getOrder(context), reason: getReason(context) });
-	record(context, `changed the priority of ${name} in ${store.dbQueues().get(row.queueId).name}`);
+	record(context, `changed the priority of ${name} in ${queue.name}`);
 	return { message: `Changed the priority of ${name}` };
+}
+
+async function replacePriority(context: Context, queues: DbQueue[], replacing: { entries: DbPrioritized[], windows: PriorityWindow[] }) {
+	const { name, at } = await setPriority(context, queues, replacing);
+	const text = `the priority of ${name} in ${listQueues(queues)}`;
+	record(context, `changed ${text}${at ? `, which is on${at}` : ""}`);
+	return { message: `Changed ${text}` };
+}
+
+async function removeTimes(context: Context) {
+	const { store, body } = context;
+	const window = getWindows(store).find(({ add, remove }) => `${add.id}-${remove.id}` === body.id);
+	if (!window) throw new ActionError("That isn't there any more.");
+	const { add, remove, times } = window;
+	const queue = store.dbQueues().get(add.queueId);
+	const text = `priority at certain times from ${getRowName(context, add)} in ${queue.name}`;
+	ScheduleUtils.deleteSchedules(store.guild.id, [add.id, remove.id], store);
+	await applyTimes(store, queue, add);
+	record(context, `took ${text}`);
+	return {
+		message: `Took ${text}`,
+		undo: getUndo("addPriority", add, { order: Number(add.priorityOrder), times: { ...times, channelId: add.messageChannelId ?? "" } }),
+	};
 }
 
 async function removePriority(context: Context) {

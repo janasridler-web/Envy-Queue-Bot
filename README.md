@@ -75,6 +75,7 @@ DISCORD_CLIENT_SECRET=your client secret
 - People the bot removed for not answering can be restored to their old spot for 2 hours.
 - **People** shows everything about one person: their queues, missed calls and activity checks, holds, and absences. It also lists what they did with the bot in the last 24 hours, and what happened to them. That's deleted after 24 hours.
 - **Absences** shows who's away on a calendar, and has the setting for the form's channel. People still change their own absences in Discord with `/away list`.
+- **Change log** can be filtered by kind of change, admin, period, person and queue. It goes back 90 days.
 - **Access** has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
 - **Statistics** counts joins, calls and waiting times for each queue. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days. It also has the lists from `/afk statistics`.
 

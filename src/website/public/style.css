@@ -121,7 +121,15 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .heat tbody .heat-4 { background: #87a9f7; color: var(--ground); }
 .heat tbody .heat-5 { background: #c9dbff; color: var(--ground); }
 
-.log { max-width: 860px; margin-top: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.log-filters { max-width: 860px; margin: 18px 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.log-fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.log-fields select { flex: 0 1 180px; min-width: 0; height: 44px; padding: 0 12px; background: var(--panel); border: 1px solid #565d96; border-radius: 8px; }
+.log + button { margin-top: 14px; }
+@media (max-width: 560px) {
+	.log-fields > * { flex: 1 1 140px; }
+	.log-fields > input[type="search"] { flex: 1 1 100%; }
+}
+.log { max-width: 860px; margin-top: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .log li { padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 2px 18px; overflow-wrap: anywhere; }
 .log li + li { border-top: 1px solid var(--line); }
 .log time { flex: 0 0 120px; color: var(--muted); }

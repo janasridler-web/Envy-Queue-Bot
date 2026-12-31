@@ -18,7 +18,7 @@ import { and, eq, gt, lte } from "drizzle-orm";
 import { db } from "../db/db.ts";
 import { ACCEPTED_CALL_TABLE, ACTIVE_CALL_TABLE, CALL_DM_OFF_TABLE, type DbAcceptedCall, type DbActiveCall, type DbMember, type DbQueue } from "../db/schema.ts";
 import { Store } from "../db/store.ts";
-import { MemberRemovalReason, MissedType, QueueEvent } from "../types/db.types.ts";
+import { LogType, MemberRemovalReason, MissedType, QueueEvent } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
@@ -550,7 +550,7 @@ export namespace CallNextUtils {
 			const name = jsMember?.displayName ?? "Someone";
 			// Missed calls are already on record
 			if (outcome !== "missed") {
-				WebsiteLogUtils.add(store.guild.id, null, {
+				WebsiteLogUtils.add(store.guild.id, null, LogType.Calls, {
 					accepted: `${name} is on the way to ${call.queueName}, channel ${call.gameChannel}`,
 					declined: `${name} can't make it to ${call.queueName}, and was removed from it`,
 					gone: `${name} is no longer in ${call.queueName}, so the call ended`,

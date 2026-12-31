@@ -8,6 +8,7 @@ import { getAccess } from "./access.ts";
 import { runAction } from "./actions.ts";
 import { Auth } from "./auth.ts";
 import { ActionError } from "./context.ts";
+import { getLog } from "./log.ts";
 import { getPerson, searchPeople } from "./people.ts";
 import { SettingError } from "./settings.ts";
 import { getAway, getState } from "./state.ts";
@@ -25,6 +26,7 @@ const PAGES: Record<string, (guild: Guild, params: URLSearchParams) => unknown> 
 	"/api/away": getAway,
 	"/api/access": getAccess,
 	"/api/statistics": (guild, params) => getStatistics(guild, params.get("days")),
+	"/api/log": getLog,
 	"/api/person": (guild, params) => getPerson(guild, params.get("id")),
 	"/api/people": (guild, params) => searchPeople(guild, params.get("search")),
 };

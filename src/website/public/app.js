@@ -25,7 +25,13 @@ let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
 let foundPeople = null; // null = nothing searched for yet
 
+const NO_FILTERS = { type: "", who: "", days: "90", search: "", pages: 1 };
+let changeLog;
+let logFilters = NO_FILTERS;
+let selectTime = 0; // when they last touched a dropdown
+
 const PAGES = {
+	log: { path: () => `/api/log?${new URLSearchParams(logFilters)}`, store: result => { changeLog = result; } },
 	away: { path: () => "/api/away", store: result => { away = result; } },
 	access: { path: () => "/api/access", store: result => { access = result; } },
 	statistics: { path: () => `/api/statistics?days=${days}`, store: result => { statistics = result; } },
@@ -86,6 +92,8 @@ async function refresh() {
 		if (path !== (PAGES[view]?.path() ?? path)) return; // they've gone to another page since
 		const json = JSON.stringify([path, next, result]);
 		if (json === lastJson && !offline) return;
+		// Redrawing would close a dropdown they've just opened, so wait a bit
+		if (Date.now() - selectTime < 8000) return;
 		lastJson = json;
 		state = next;
 		if (result) page.store(result);
@@ -216,6 +224,10 @@ function openPersonPage(user) {
 	refresh();
 }
 
+app.addEventListener("pointerdown", event => { if (event.target.closest("select")) selectTime = Date.now(); });
+app.addEventListener("keydown", event => { if (event.target.closest("select")) selectTime = Date.now(); });
+app.addEventListener("change", () => { selectTime = 0; }, true); // before the dropdown's own handler
+
 async function logOut() {
 	await request("/api/logout", {}).catch(() => null);
 	loggedOut = true;
@@ -225,22 +237,58 @@ async function logOut() {
 
 async function changeServer(id) {
 	await request("/api/server", { id }).catch(error => showToast(error.message));
-	away = access = statistics = person = undefined;
+	away = access = statistics = person = changeLog = undefined;
+	logFilters = NO_FILTERS;
 	accessQueue = shownPerson = foundPeople = null;
 	peopleSearch = "";
 	await refresh();
 }
 
+const LOG_TYPES = [["", "Everything"], ["calls", "Calls"], ["people", "People"], ["access", "Access"], ["settings", "Settings"], ["missed", "Missed"]];
+const LOG_PERIODS = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+
+let logTimer;
+/** `wait` is for typing, so it doesn't search for every letter. */
+function filterLog(changes, wait = 0) {
+	logFilters = { ...logFilters, pages: 1, ...changes };
+	clearTimeout(logTimer);
+	logTimer = setTimeout(refresh, wait);
+	render();
+}
+
 function logPage() {
+	const { type, search: text, pages } = logFilters;
+	const isFiltered = JSON.stringify({ ...logFilters, pages: 1 }) !== JSON.stringify(NO_FILTERS);
+	const select = (label, key, options) => h("select", {
+		"aria-label": label, "data-key": `log-${key}`, onchange: event => filterLog({ [key]: event.target.value }),
+	}, options.map(([value, name]) => h("option", { value, selected: value === logFilters[key] }, name)));
+	const admins = changeLog?.admins ?? [];
 	return h("main", {},
 		h("h1", {}, "Change log"),
 		h("p", { class: "muted" }, "What admins have changed here and who the bot has removed, newest first."),
-		state.log.length
-			? h("ol", { class: "log" }, state.log.map(entry => h("li", {},
-				h("time", { datetime: new Date(entry.time).toISOString(), title: new Date(entry.time).toLocaleString() }, ago(Math.floor((Date.now() - entry.time) / 60_000))),
-				h("span", {}, entry.who !== "Queue Bot" && h("b", {}, `${entry.who} `), entry.what)
-			)))
-			: h("p", { class: "empty" }, "Nothing yet.")
+		h("div", { class: "log-filters" },
+			h("div", { class: "tabs", role: "group", "aria-label": "What kind of change" }, LOG_TYPES.map(([value, label]) =>
+				button(label, () => filterLog({ type: value }), { "aria-pressed": String(type === value), "data-key": `log-type-${value}` }))),
+			h("div", { class: "log-fields" },
+				h("input", {
+					type: "search", "aria-label": "Search the change log", placeholder: "Person or queue", value: text, "data-key": "log-search",
+					oninput: event => filterLog({ search: event.target.value }, 300),
+				}),
+				select("Who did it", "who", [["", "Anyone"], ["bot", "The bot"], ...admins]),
+				select("Period", "days", LOG_PERIODS),
+				isFiltered && button("Clear filters", () => filterLog(NO_FILTERS), { class: "outline", "data-key": "log-clear" })
+			)
+		),
+		!changeLog ? h("p", { class: "muted" }, "Loading...") : [
+			h("p", { class: "muted small", role: "status" }, plural(changeLog.total, "entry", "entries")),
+			changeLog.entries.length
+				? h("ol", { class: "log" }, changeLog.entries.map(entry => h("li", {},
+					h("time", { datetime: new Date(entry.time).toISOString(), title: new Date(entry.time).toLocaleString() }, ago(Math.floor((Date.now() - entry.time) / 60_000))),
+					h("span", {}, entry.who !== "Queue Bot" && h("b", {}, `${entry.who} `), entry.what)
+				)))
+				: h("p", { class: "empty" }, isFiltered ? "Nothing matches these filters." : "Nothing yet."),
+			changeLog.total > changeLog.entries.length && button("Show more", () => filterLog({ pages: pages + 1 }), { class: "outline", "data-key": "log-more" }),
+		]
 	);
 }
 

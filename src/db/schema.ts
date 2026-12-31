@@ -6,6 +6,7 @@ import {
 	AwayActivity,
 	Color,
 	DisplayUpdateType,
+	LogType,
 	MemberDisplayType,
 	MemberRemovalReason,
 	MissedType,
@@ -471,6 +472,7 @@ export const WEBSITE_LOG_TABLE = sqliteTable("website_log", ({
 
 	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
 	userId: text("user_id").$type<Snowflake>(), // null = the bot
+	type: text("type").$type<LogType>().notNull().default(LogType.Settings),
 	text: text("text").notNull(),
 	time: integer("time").$type<bigint>().notNull(),
 }),

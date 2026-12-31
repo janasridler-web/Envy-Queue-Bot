@@ -85,6 +85,13 @@
       "when": 1798659950529,
       "tag": "0011_person_log",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798675879419,
+      "tag": "0012_website_log_type",
+      "breakpoints": true
     }
   ]
 }

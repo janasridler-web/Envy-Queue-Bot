@@ -20,6 +20,16 @@ export enum QueueEvent {
 	Missed = "missed",
 }
 
+/** What an entry in the website's change log is about. */
+export enum LogType {
+	Calls = "calls",
+	People = "people",
+	Access = "access",
+	Settings = "settings",
+	// people the bot removed for not answering
+	Missed = "missed",
+}
+
 export enum AwayActivity {
 	Limited = "limited",
 	Unavailable = "unavailable",

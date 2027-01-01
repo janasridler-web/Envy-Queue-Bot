@@ -106,6 +106,13 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .categories { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .categories span, .log .categories span { flex: none; padding: 1px 10px; border: 1px solid #b99a52; border-radius: 12px; background: #43381d; color: var(--gold); font-size: 14px; font-weight: 600; }
 .top > select { height: 44px; min-width: 0; padding: 0 12px; background: var(--panel); border: 1px solid #565d96; border-radius: 8px; }
+.listed { margin-top: 6px; color: var(--gold); font-weight: 600; }
+.card details { margin-top: 4px; }
+.card summary { min-height: 40px; align-content: center; cursor: pointer; font-weight: 600; }
+.player h4 { margin: 14px 0 6px; font-size: 15px; font-weight: 600; color: var(--soft); }
+.card .history, .players .history { margin: 0; padding-left: 14px; border-left: 2px solid var(--line); }
+.card .history li, .players .history li { display: block; padding: 8px 0; border-top: 0; }
+.history li + li { margin-top: 6px; }
 .checks.two-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .reason { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log.players li { flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; }

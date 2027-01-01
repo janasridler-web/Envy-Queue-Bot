@@ -120,6 +120,13 @@
       "when": 1798835004695,
       "tag": "0016_blacklist_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798836861368,
+      "tag": "0017_blacklist_history",
+      "breakpoints": true
     }
   ]
 }

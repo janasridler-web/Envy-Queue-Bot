@@ -28,6 +28,7 @@ let gridQueue = null; // the queue in the statistics grids, null = all queues
 let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
 let showDeclined = false;
+const openOthers = new Set(); // which reports show the others about the same player
 let category = ""; // on the blacklist, "" = all of them
 let foundPeople = null; // null = nothing searched for yet
 
@@ -792,7 +793,7 @@ function blacklistPage() {
 	if (!blacklist) return h("main", {}, h("h1", {}, "Blacklist"), h("p", { class: "muted" }, "Loading..."));
 	const { canReview, canSetUp, isSetUp, reports, declined, matches: same, entries } = blacklist;
 	const text = search.trim().toLowerCase();
-	const found = entries.filter(entry => (!category || entry.categories.includes(category)) && (!text || [entry.ign, entry.guild, entry.reason, ...categoryNames(entry.categories), ...entry.accounts.map(({ name }) => name)].some(value => value?.toLowerCase().includes(text))));
+	const found = entries.filter(entry => (!category || entry.categories.includes(category)) && (!text || [entry.ign, entry.guild, entry.reason, ...categoryNames(entry.categories), ...entry.history.flatMap(report => [report.reason, report.guild]), ...entry.accounts.map(({ name }) => name)].some(value => value?.toLowerCase().includes(text))));
 	const isFiltered = text || category;
 	const details = row => [
 		row.guild && h("p", { class: "small" }, `Guild: ${row.guild}`),
@@ -800,6 +801,18 @@ function blacklistPage() {
 		h("p", { class: "reason" }, withLinks(row.reason)),
 		row.link && h("p", { class: "small" }, h("a", { class: "plain", href: row.link, target: "_blank", rel: "noopener noreferrer" }, "Open the report in Discord"), ", with any screenshots"),
 	];
+
+	const STATUS = { waiting: "Waiting", approved: "Approved", declined: "Declined" };
+	const otherReports = others => h("details", { open: openOthers.has(others[0].id), ontoggle: event => openOthers[event.target.open ? "add" : "delete"](others[0].id) },
+		h("summary", {}, plural(others.length, "other report", "other reports")),
+		h("ul", { class: "history" }, others.map(other => h("li", {},
+			h("p", { class: "small" }, h("b", {}, STATUS[other.status]), `${other.by ? ` by ${other.by}` : ""}, ${dayOf(other.time)}${other.note ? `: ${other.note}` : ""}`),
+			details({ ...other, categories: other.categories.length ? other.categories : null }),
+			h("p", { class: "muted small" }, `Reported by ${other.reporter}`)))));
+	const history = entry => h("div", {}, h("h4", {}, `Also reported for (${entry.history.length})`), h("ul", { class: "history" }, entry.history.map(report => h("li", {},
+		details({ ...report, guild: report.guild !== entry.guild && report.guild }),
+		h("p", { class: "muted small" }, `Reported by ${report.reporter}, approved by ${report.by}, ${dayOf(report.time)}`),
+		canReview && button("Remove this report", () => act({ type: "removePlayerReport", id: report.id }), { class: "small-button", "aria-label": `Remove this report from ${entry.ign}`, "data-key": `remove-report-${report.id}` })))));
 
 	return h("main", {},
 		h("div", { class: "top" },
@@ -819,7 +832,9 @@ function blacklistPage() {
 			h("div", { class: "cards" }, reports.map(report => h("article", { class: "card" },
 				h("h3", {}, report.ign),
 				h("p", { class: "muted small" }, `Reported by ${report.reporter}, ${dateTime(report.time)}${report.discord ? `. Their Discord: ${report.discord}` : ""}`),
+				report.listed && h("p", { class: "listed" }, `Already on the blacklist for ${categoryNames(report.listed).join(", ") || "no category yet"}. Approving adds this to their history.`),
 				details(report),
+				report.others.length > 0 && otherReports(report.others),
 				canReview && h("div", { class: "row-buttons" },
 					button("Approve", () => openApprove(report), { class: "primary", "aria-label": `Approve the report about ${report.ign}`, "data-key": `approve-${report.id}` }),
 					button("Decline", () => openDecline(report), { "aria-label": `Decline the report about ${report.ign}`, "data-key": `decline-${report.id}` }))
@@ -841,7 +856,8 @@ function blacklistPage() {
 					h("h3", {}, entry.ign),
 					details(entry),
 					entry.accounts.length > 0 && h("p", { class: "small" }, `Discord: ${entry.accounts.map(({ name }) => name).join(", ")}`),
-					h("p", { class: "muted small" }, `${entry.reporter ? `Reported by ${entry.reporter}, approved` : "Added"} by ${entry.by}, ${dayOf(entry.time)}`)),
+					h("p", { class: "muted small" }, `${entry.reporter ? `Reported by ${entry.reporter}, approved` : "Added"} by ${entry.by}, ${dayOf(entry.time)}`),
+					entry.history.length > 0 && history(entry)),
 				canReview && h("div", { class: "row-buttons" },
 					button("Edit", () => openPlayer(entry), { "aria-label": `Edit ${entry.ign}`, "data-key": `edit-player-${entry.id}` }),
 					button("Remove", () => openRemovePlayer(entry), { "aria-label": `Remove ${entry.ign}`, "data-key": `remove-player-${entry.id}` }))
@@ -871,7 +887,7 @@ function categoryPicker(chosen = []) {
 function openApprove(report) {
 	const categories = categoryPicker();
 	openDialog({
-		title: `Add ${report.ign} to the blacklist`,
+		title: report.listed ? `Another report about ${report.ign}` : `Add ${report.ign} to the blacklist`,
 		submitLabel: "Approve",
 		content: categories.element,
 		onsubmit: showError => act({ type: "approveReport", id: report.id, categories: categories.get() }, showError),

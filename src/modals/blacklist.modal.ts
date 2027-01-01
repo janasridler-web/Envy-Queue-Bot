@@ -73,10 +73,10 @@ export namespace BlacklistModal {
 				.addOptions(GuildBlacklistUtils.CATEGORIES.map(([value, label]) => ({ value, label, default: chosen.includes(value) }))));
 	}
 
-	export function getApproveModal(reportId: bigint, ign: string) {
+	export function getApproveModal(reportId: bigint, title: string) {
 		return new ModalBuilder()
 			.setCustomId(`${APPROVE_ID}:${reportId}`)
-			.setTitle(`Blacklist ${ign}`)
+			.setTitle(title)
 			.addLabelComponents(getCategoriesLabel());
 	}
 

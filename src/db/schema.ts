@@ -482,6 +482,7 @@ export const BLACKLIST_ENTRY_TABLE = sqliteTable("blacklist_entry", ({
 	// The report's message, which has the screenshots
 	channelId: text("channel_id").$type<Snowflake>(),
 	messageId: text("message_id").$type<Snowflake>(),
+	reportId: integer("report_id").$type<bigint>(), // the report it was made from
 }),
 (table) => ({
 	unq: unique().on(table.guildId, table.ignKey),
@@ -509,6 +510,9 @@ export const BLACKLIST_REPORT_TABLE = sqliteTable("blacklist_report", ({
 	decidedBy: text("decided_by").$type<Snowflake>(),
 	decidedTime: integer("decided_time").$type<bigint>(),
 	note: text("note"), // why it was declined
+	// Once it's approved. These are kept as long as the player is on the blacklist.
+	entryId: integer("entry_id").$type<bigint>().references(() => BLACKLIST_ENTRY_TABLE.id, { onDelete: "set null" }),
+	categories: text("categories", { mode: "json" }).$type<BlacklistCategory[]>().notNull().default([]),
 }),
 (table) => ({
 	guildStatusIndex: index("blacklist_report_guild_id_status_index").on(table.guildId, table.status),

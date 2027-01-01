@@ -40,7 +40,11 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 		categories: GuildBlacklistUtils.CATEGORIES,
 		fields: canSetUp ? describeSettings(BLACKLIST_SETTINGS, guild) : [],
 		settings: canSetUp ? readSettings(BLACKLIST_SETTINGS, store.dbGuild()) : {},
-		reports: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Waiting).map(describeReport),
+		reports: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Waiting).map(report => ({
+			...describeReport(report),
+			listed: entries.find(({ ignKey }) => ignKey === report.ignKey)?.categories,
+			others: GuildBlacklistUtils.getOtherReports(report).map(other => ({ ...describeReport(other), status: other.status, categories: other.categories })),
+		})),
 		declined: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Declined).slice(0, 50).map(describeReport),
 		matches: accounts.filter(account => account.status === AccountStatus.Possible).map(account => {
 			const entry = entries.find(({ id }) => id === account.entryId);
@@ -56,6 +60,7 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 			by: name(entry.addedBy),
 			time: Number(entry.time),
 			link: link(entry),
+			history: GuildBlacklistUtils.getHistory(entry).map(report => ({ ...describeReport(report), categories: report.categories })),
 			accounts: accounts.filter(account => account.entryId === entry.id && account.status === AccountStatus.Same)
 				.map(account => ({ id: String(account.id), name: name(account.userId) })),
 		})),
@@ -78,8 +83,8 @@ const readPlayer = ({ body }: Context) => ({
 // The change log entries are added by GuildBlacklistUtils, so that changes made in Discord are there too
 export const BLACKLIST_ACTIONS: Record<string, Action> = {
 	approveReport: review(async ({ store, admin, body }) => {
-		const report = await GuildBlacklistUtils.approve(store, admin, toId(body.id), body.categories);
-		return { message: `${report.ign} is on the blacklist now` };
+		const { report, isNew } = await GuildBlacklistUtils.approve(store, admin, toId(body.id), body.categories);
+		return { message: isNew ? `${report.ign} is on the blacklist now` : `Added the report to ${report.ign}'s history` };
 	}),
 	declineReport: review(async ({ store, admin, body }) => {
 		const report = await GuildBlacklistUtils.decline(store, admin, toId(body.id), body.note);
@@ -96,6 +101,10 @@ export const BLACKLIST_ACTIONS: Record<string, Action> = {
 	removePlayer: review(async ({ store, admin, body }) => {
 		const entry = await GuildBlacklistUtils.remove(store, admin, toId(body.id));
 		return { message: `${entry.ign} is off the blacklist` };
+	}),
+	removePlayerReport: review(async ({ store, admin, body }) => {
+		const entry = GuildBlacklistUtils.removeFromHistory(store, admin, toId(body.id));
+		return { message: `Removed the report from ${entry.ign}` };
 	}),
 	removePlayerAccount: review(async ({ store, admin, body }) => {
 		const entry = GuildBlacklistUtils.removeAccount(store, admin, toId(body.id));

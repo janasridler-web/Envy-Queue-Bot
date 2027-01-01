@@ -12,7 +12,7 @@ import {
 	type Snowflake,
 	userMention,
 } from "discord.js";
-import { and, asc, count, desc, eq, inArray, lt, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import { truncate } from "lodash-es";
 
 import { db } from "../db/db.ts";
@@ -293,6 +293,7 @@ export namespace GuildBlacklistUtils {
 		linkAccounts(entry, userIds);
 		record(store, actor.id, `added ${ign} to the blacklist`);
 		await enforce(store, entry);
+		await refreshWaiting(store, entry.ignKey);
 		return entry;
 	}
 
@@ -313,6 +314,7 @@ export namespace GuildBlacklistUtils {
 		linkAccounts(entry, userIds);
 		record(store, actor.id, before.ign === ign ? `changed ${ign} on the blacklist` : `changed ${before.ign} to ${ign} on the blacklist`);
 		await enforce(store, entry);
+		for (const key of new Set([before.ignKey, entry.ignKey])) await refreshWaiting(store, key);
 		return entry;
 	}
 
@@ -320,9 +322,11 @@ export namespace GuildBlacklistUtils {
 		const entry = getEntry(store.guild.id, id);
 		const accounts = getAccounts(store.guild.id).filter(account => account.entryId === id);
 		db.delete(BLACKLIST_ACCOUNT_TABLE).where(eq(BLACKLIST_ACCOUNT_TABLE.entryId, id)).run();
+		db.update(BLACKLIST_REPORT_TABLE).set({ entryId: null }).where(eq(BLACKLIST_REPORT_TABLE.entryId, id)).run();
 		db.delete(BLACKLIST_ENTRY_TABLE).where(eq(BLACKLIST_ENTRY_TABLE.id, id)).run();
 		record(store, actor.id, `took ${entry.ign} off the blacklist`);
 		await closeMatches(store, accounts, `${escapeMarkdown(entry.ign)} was taken off the blacklist.`);
+		await refreshWaiting(store, entry.ignKey);
 		return entry;
 	}
 
@@ -361,10 +365,8 @@ export namespace GuildBlacklistUtils {
 	export async function approve(store: Store, actor: GuildMember, reportId: bigint, sentCategories: unknown) {
 		const report = getWaitingReport(store.guild.id, reportId);
 		const categories = readCategories(sentCategories);
-		// Other people may have reported the same player
-		const reports = getReports(store.guild.id, ReportStatus.Waiting).filter(other => other.ignKey === report.ignKey);
-		const existing = findByName(store.guild.id, report.ign); // added by hand since
-		const entry = existing ? addCategories(existing, categories) : db.insert(BLACKLIST_ENTRY_TABLE).values({
+		const existing = findByName(store.guild.id, report.ign);
+		const entry = existing ? addToHistory(existing, report, categories) : db.insert(BLACKLIST_ENTRY_TABLE).values({
 			guildId: store.guild.id,
 			ign: report.ign,
 			ignKey: report.ignKey,
@@ -376,59 +378,94 @@ export namespace GuildBlacklistUtils {
 			time: BigInt(Date.now()),
 			channelId: report.channelId,
 			messageId: report.messageId,
+			reportId: report.id,
 		}).returning().get();
-		// Only the account on the report they looked at
 		if (report.userId) linkAccounts(entry, [report.userId]);
-		decide(reports, { status: ReportStatus.Approved, decidedBy: actor.id });
-		record(store, actor.id, `approved the report about ${report.ign}, who is now on the blacklist for: ${getCategoryNames(categories).join(", ")}`);
+		decide(report, { status: ReportStatus.Approved, decidedBy: actor.id, entryId: entry.id, categories });
+		const names = getCategoryNames(categories).join(", ");
+		record(store, actor.id, existing
+			? `approved another report about ${report.ign}, who was already on the blacklist: ${names}`
+			: `approved the report about ${report.ign}, who is now on the blacklist for: ${names}`);
 		await enforce(store, entry);
-		await finishReports(store, reports, entry.categories);
-		return report;
+		await finishReport(store, report.id, Boolean(existing));
+		return { report, isNew: !existing };
 	}
 
-	function addCategories(entry: DbBlacklistEntry, categories: BlacklistCategory[]) {
-		return db.update(BLACKLIST_ENTRY_TABLE).set({ categories: readCategories([...entry.categories, ...categories]) })
+	/** The report keeps its own details. Only what's missing is filled in on the player. */
+	function addToHistory(entry: DbBlacklistEntry, report: DbBlacklistReport, categories: BlacklistCategory[]) {
+		return db.update(BLACKLIST_ENTRY_TABLE)
+			.set({ categories: readCategories([...entry.categories, ...categories]), guildName: entry.guildName ?? report.guildName })
 			.where(eq(BLACKLIST_ENTRY_TABLE.id, entry.id)).returning().get();
 	}
 
 	export async function decline(store: Store, actor: GuildMember, reportId: bigint, note?: string) {
 		const report = getWaitingReport(store.guild.id, reportId);
-		decide([report], { status: ReportStatus.Declined, decidedBy: actor.id, note: String(note ?? "").trim().substring(0, MAX_NOTE) || null });
+		decide(report, { status: ReportStatus.Declined, decidedBy: actor.id, note: String(note ?? "").trim().substring(0, MAX_NOTE) || null });
 		record(store, actor.id, `declined the report about ${report.ign}`);
-		await finishReports(store, [report]);
+		await finishReport(store, report.id, false);
 		return report;
 	}
 
-	function decide(reports: DbBlacklistReport[], decision: Partial<DbBlacklistReport>) {
-		const now = BigInt(Date.now());
-		db.update(BLACKLIST_REPORT_TABLE).set({ ...decision, decidedTime: now }).where(inArray(BLACKLIST_REPORT_TABLE.id, reports.map(({ id }) => id))).run();
-		db.delete(BLACKLIST_REPORT_TABLE).where(lt(BLACKLIST_REPORT_TABLE.decidedTime, now - KEEP_DECIDED_MS)).run();
+	/** Approved reports about a player, oldest first, leaving out the one they were first added for. */
+	export function getHistory(entry: DbBlacklistEntry) {
+		return db.select().from(BLACKLIST_REPORT_TABLE)
+			.where(and(eq(BLACKLIST_REPORT_TABLE.guildId, entry.guildId), eq(BLACKLIST_REPORT_TABLE.entryId, entry.id)))
+			.orderBy(asc(BLACKLIST_REPORT_TABLE.id)).all().filter(({ id }) => id !== entry.reportId);
 	}
 
-	/** Takes the buttons off the messages, and tells the people who sent the reports. */
-	async function finishReports(store: Store, reports: DbBlacklistReport[], categories: BlacklistCategory[] = []) {
-		for (const { id } of reports) {
-			const report = getReport(store.guild.id, id);
-			await editMessage(store, report, getReportView(report, categories));
-			if (!report.reporterId) continue;
-			const reporter = await store.jsMember(report.reporterId);
-			const name = bold(escapeMarkdown(report.ign));
-			await reporter?.send({
-				content: report.status === ReportStatus.Approved
-					? `Your report about ${name} was approved, and they're on the blacklist now. Thank you.`
-					: `Your report about ${name} was looked at, and they weren't added to the blacklist.${report.note ? `\n${bold("Why:")} ${escapeMarkdown(report.note)}` : ""}`,
-				allowedMentions: { parse: [] },
-			}).catch(() => null); // they block DMs
+	/** Every other report about the same name, newest first. */
+	export function getOtherReports(report: DbBlacklistReport) {
+		return db.select().from(BLACKLIST_REPORT_TABLE)
+			.where(and(eq(BLACKLIST_REPORT_TABLE.guildId, report.guildId), eq(BLACKLIST_REPORT_TABLE.ignKey, report.ignKey), ne(BLACKLIST_REPORT_TABLE.id, report.id)))
+			.orderBy(desc(BLACKLIST_REPORT_TABLE.id)).all();
+	}
+
+	/** The categories stay, because another report may be about the same thing. They can be changed with Edit. */
+	export function removeFromHistory(store: Store, actor: GuildMember, reportId: bigint) {
+		const report = getReport(store.guild.id, reportId);
+		if (!report?.entryId) throw problem("That report isn't there any more.");
+		const entry = getEntry(store.guild.id, report.entryId);
+		db.update(BLACKLIST_REPORT_TABLE).set({ entryId: null }).where(eq(BLACKLIST_REPORT_TABLE.id, reportId)).run();
+		record(store, actor.id, `removed a report from ${entry.ign} on the blacklist`);
+		return entry;
+	}
+
+	/** Reports that are waiting say if the player is on the blacklist, and list the other reports about them. */
+	async function refreshWaiting(store: Store, ignKey: string, exceptId?: bigint) {
+		for (const report of getReports(store.guild.id, ReportStatus.Waiting)) {
+			if (report.ignKey === ignKey && report.id !== exceptId) await editMessage(store, report, getReportView(report));
 		}
+	}
+
+	function decide(report: DbBlacklistReport, decision: Partial<DbBlacklistReport>) {
+		const now = BigInt(Date.now());
+		db.update(BLACKLIST_REPORT_TABLE).set({ ...decision, decidedTime: now }).where(eq(BLACKLIST_REPORT_TABLE.id, report.id)).run();
+		db.delete(BLACKLIST_REPORT_TABLE).where(and(lt(BLACKLIST_REPORT_TABLE.decidedTime, now - KEEP_DECIDED_MS), isNull(BLACKLIST_REPORT_TABLE.entryId))).run();
+	}
+
+	/** Takes the buttons off the message, and tells the person who sent the report. */
+	async function finishReport(store: Store, id: bigint, wasListed: boolean) {
+		const report = getReport(store.guild.id, id);
+		await editMessage(store, report, getReportView(report));
+		await refreshWaiting(store, report.ignKey);
+		if (!report.reporterId) return;
+		const reporter = await store.jsMember(report.reporterId);
+		const name = bold(escapeMarkdown(report.ign));
+		await reporter?.send({
+			content: report.status === ReportStatus.Approved
+				? `Your report about ${name} was approved, and ${wasListed ? "it was added to their history on the blacklist" : "they're on the blacklist now"}. Thank you.`
+				: `Your report about ${name} was looked at, and it wasn't added to the blacklist.${report.note ? `\n${bold("Why:")} ${escapeMarkdown(report.note)}` : ""}`,
+			allowedMentions: { parse: [] },
+		}).catch(() => null); // they block DMs
 	}
 
 	async function submitReport(inter: ModalInteraction, values: BlacklistModal.Values) {
 		const { store } = inter;
 		if (!isSetUp(store)) throw problem("Reports aren't set up yet.");
 		const { ign, reason, guildName } = readDetails(values);
-		if (findByName(inter.guildId, ign)) throw problem(`${ign} is already on the blacklist.`);
+		const isListed = Boolean(findByName(inter.guildId, ign));
 		const own = getReports(inter.guildId, ReportStatus.Waiting).filter(report => report.reporterId === inter.user.id);
-		if (own.some(report => report.ignKey === toKey(ign))) throw problem(`You've already reported ${ign}. An admin will look at it.`);
+		if (own.some(report => report.ignKey === toKey(ign) && report.reason === reason)) throw problem("You've already sent this report. An admin will look at it.");
 		if (own.length >= MAX_WAITING_REPORTS) throw problem(`You have ${own.length} reports waiting for an answer. You can send more once an admin has looked at them.`);
 		if (values.files?.some(file => !file.contentType?.startsWith("image/"))) throw problem("Screenshots have to be pictures. Use a link for anything else.");
 
@@ -443,12 +480,13 @@ export namespace GuildBlacklistUtils {
 			reporterName: inter.member.displayName,
 			time: BigInt(Date.now()),
 		}).returning().get();
-		const view = { ...getReportView(report), content: `New report about ${bold(escapeMarkdown(ign))}.` };
+		const view = { ...getReportView(report), content: `New report about ${bold(escapeMarkdown(ign))}${isListed ? ", who is already on the blacklist" : ""}.` };
 		const files = (values.files ?? []).map(({ url, name }) => ({ attachment: url, name }));
-		const message = await postForReview(store, { ...view, files })
+		const message = await postForReview(store, { ...view, files }, !isListed)
 			// The pictures may be too big for the bot to post
-			?? (files.length ? await postForReview(store, { ...view, content: `${view.content} I couldn't add their screenshots, so ask them for those.` }) : undefined);
+			?? (files.length ? await postForReview(store, { ...view, content: `${view.content} I couldn't add their screenshots, so ask them for those.` }, !isListed) : undefined);
 		if (message) db.update(BLACKLIST_REPORT_TABLE).set({ channelId: message.channelId, messageId: message.id }).where(eq(BLACKLIST_REPORT_TABLE.id, report.id)).run();
+		await refreshWaiting(store, report.ignKey, report.id);
 		PersonLogUtils.add(inter.guildId, inter.user.id, "Reported a player for the blacklist");
 		return `Thanks. Your report about ${bold(escapeMarkdown(ign))} was sent. Only the admins can see it, and I'll try to DM you when they've decided.`;
 	}
@@ -502,8 +540,9 @@ export namespace GuildBlacklistUtils {
 
 	export async function submitApproval(inter: ModalInteraction, reportId: bigint, categories: string[]) {
 		verifyCanReview(inter.store, inter.member);
-		const report = await approve(inter.store, inter.member, reportId, categories);
-		await inter.respond({ content: `${bold(escapeMarkdown(report.ign))} is on the blacklist now.` });
+		const { report, isNew } = await approve(inter.store, inter.member, reportId, categories);
+		const name = bold(escapeMarkdown(report.ign));
+		await inter.respond({ content: isNew ? `${name} is on the blacklist now.` : `Added this report to ${name}'s history.` });
 	}
 
 	export async function submitDecline(inter: ModalInteraction, reportId: bigint, note: string) {
@@ -526,9 +565,11 @@ export namespace GuildBlacklistUtils {
 			case RETRY_ID:
 				await inter.showModal(BlacklistModal.getModal(drafts.get(draftKey(inter)) ?? { target: "report" }));
 				break;
-			case APPROVE_ID:
-				await inter.showModal(BlacklistModal.getApproveModal(BigInt(id), getWaitingReport(inter.guildId, BigInt(id)).ign));
+			case APPROVE_ID: {
+				const { ign } = getWaitingReport(inter.guildId, BigInt(id));
+				await inter.showModal(BlacklistModal.getApproveModal(BigInt(id), findByName(inter.guildId, ign) ? `Another report about ${ign}` : `Blacklist ${ign}`));
 				break;
+			}
 			case DECLINE_ID:
 				getWaitingReport(inter.guildId, BigInt(id));
 				await inter.showModal(BlacklistModal.getDeclineModal(BigInt(id)));
@@ -597,15 +638,16 @@ export namespace GuildBlacklistUtils {
 	//                               Messages
 	// ====================================================================
 
-	/** Posts in the review channel and pings the reviewers. Returns nothing if that didn't work. It's on the website too. */
-	async function postForReview(store: Store, view: { content: string, embeds: EmbedBuilder[], components: ActionRowBuilder<ButtonBuilder>[], files?: { attachment: string, name: string }[] }) {
+	/** Posts in the review channel, and pings the reviewers unless `ping` is false. Returns nothing if that didn't work. It's on the website too. */
+	async function postForReview(store: Store, view: { content: string, embeds: EmbedBuilder[], components: ActionRowBuilder<ButtonBuilder>[], files?: { attachment: string, name: string }[] }, ping = true) {
 		const { blacklistReviewChannelId, blacklistRoleId } = store.dbGuild();
+		const roleId = ping && blacklistRoleId;
 		if (!blacklistReviewChannelId) return;
 		const channel = await store.guild.channels.fetch(blacklistReviewChannelId).catch(() => null) as GuildTextBasedChannel;
 		return await channel?.send({
 			...view,
-			content: `${blacklistRoleId ? `${roleMention(blacklistRoleId)} ` : ""}${view.content}`,
-			allowedMentions: { roles: blacklistRoleId ? [blacklistRoleId] : [] },
+			content: `${roleId ? `${roleMention(roleId)} ` : ""}${view.content}`,
+			allowedMentions: { roles: roleId ? [roleId] : [] },
 		}).catch((error: Error) => {
 			console.error("Couldn't post in the blacklist review channel:", error.message);
 		}) || undefined;
@@ -623,28 +665,47 @@ export namespace GuildBlacklistUtils {
 		}
 	}
 
-	function getReportView(report: DbBlacklistReport, categories: BlacklistCategory[] = []) {
-		const others = db.select({ total: count() }).from(BLACKLIST_REPORT_TABLE)
-			.where(and(eq(BLACKLIST_REPORT_TABLE.guildId, report.guildId), eq(BLACKLIST_REPORT_TABLE.ignKey, report.ignKey), ne(BLACKLIST_REPORT_TABLE.id, report.id))).get().total;
+	function getReportView(report: DbBlacklistReport) {
+		const others = getOtherReports(report);
+		const isWaiting = report.status === ReportStatus.Waiting;
+		const entry = isWaiting && findByName(report.guildId, report.ign);
 		const embed = new EmbedBuilder()
 			.setTitle(escapeMarkdown(report.ign))
 			.setDescription(describeReason(report.reason))
 			.addFields(
-				...(categories.length ? [{ name: "Categories", value: getCategoryNames(categories).join(", ") }] : []),
+				...(entry ? [{ name: "Already on the blacklist", value: `${getCategoryNames(entry.categories).join(", ") || "No category yet"}. Approving adds this report to their history.` }] : []),
+				...(report.categories.length ? [{ name: "Categories", value: getCategoryNames(report.categories).join(", ") }] : []),
 				{ name: "Guild", value: escapeMarkdown(report.guildName ?? "Not given"), inline: true },
 				...(report.userId ? [{ name: "Their Discord", value: userMention(report.userId), inline: true }] : []),
 				{ name: "Reported by", value: report.reporterId ? `${userMention(report.reporterId)} (${escapeMarkdown(report.reporterName)})` : escapeMarkdown(report.reporterName), inline: true },
-				...(others ? [{ name: "Other reports about them", value: `${others} in the last 90 days`, inline: true }] : [])
+				...(others ? [{ name: `Other reports about them (${others.length})`, value: listReports(others) }] : [])
 			);
 		if (report.status !== ReportStatus.Waiting) {
 			embed.addFields({ name: report.status === ReportStatus.Approved ? "Approved by" : "Declined by", value: `${userMention(report.decidedBy)}${report.note ? `: ${escapeMarkdown(report.note)}` : ""}` });
 		}
 		return {
 			embeds: [embed],
-			components: report.status === ReportStatus.Waiting
+			components: isWaiting
 				? [row(button(`${APPROVE_ID}:${report.id}`, "Approve", ButtonStyle.Danger), button(`${DECLINE_ID}:${report.id}`, "Decline", ButtonStyle.Secondary))]
 				: [],
 		};
+	}
+
+	/** One line for each report, as many as fit. */
+	function listReports(reports: DbBlacklistReport[]) {
+		const short = (text: string, length: number) => escapeMarkdown(truncate(text.replace(/\s+/g, " "), { length }));
+		const lines: string[] = [];
+		for (const [index, report] of reports.entries()) {
+			const what = report.status === ReportStatus.Approved ? getCategoryNames(report.categories).join(", ") || "Approved" : report.status === ReportStatus.Declined ? "Declined" : "Waiting";
+			const link = report.messageId ? ` [Open](${messageLink(report.channelId, report.messageId, report.guildId)})` : "";
+			const line = `- <t:${Math.floor(Number(report.time) / 1000)}:d> ${bold(what)}: ${short(report.reason, 80)}${report.note ? ` (${short(report.note, 60)})` : ""}${link}`;
+			if ([...lines, line].join("\n").length > 980) {
+				lines.push(`- and ${reports.length - index} more`);
+				break;
+			}
+			lines.push(line);
+		}
+		return lines.join("\n");
 	}
 
 	function getMatchView(entry: DbBlacklistEntry, account: DbBlacklistAccount) {
@@ -671,6 +732,7 @@ export namespace GuildBlacklistUtils {
 			};
 		}
 		const accounts = getAccounts(guildId).filter(account => account.entryId === entry.id && account.status === AccountStatus.Same);
+		const history = getHistory(entry);
 		const added = `<t:${Math.floor(Number(entry.time) / 1000)}:D>`;
 		return {
 			embeds: [new EmbedBuilder()
@@ -680,6 +742,7 @@ export namespace GuildBlacklistUtils {
 					{ name: "Categories", value: getCategoryNames(entry.categories).join(", ") || "None yet" },
 					...(entry.guildName ? [{ name: "Guild", value: escapeMarkdown(entry.guildName) }] : []),
 					...(entry.messageId ? [{ name: "Report", value: messageLink(entry.channelId, entry.messageId, guildId) }] : []),
+					...(history.length ? [{ name: `Also reported for (${history.length})`, value: listReports(history) }] : []),
 					...(accounts.length ? [{ name: "Their Discord", value: accounts.slice(0, 20).map(({ userId }) => userMention(userId)).join(" ") }] : []),
 					{
 						name: entry.reporterName ? "Approved by" : "Added by",

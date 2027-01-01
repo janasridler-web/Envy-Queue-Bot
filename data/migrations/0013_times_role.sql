@@ -1,0 +1,1 @@
+ALTER TABLE `guild` ADD `times_role_id` text;

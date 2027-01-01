@@ -12,20 +12,23 @@ import { getLog } from "./log.ts";
 import { getPerson, searchPeople } from "./people.ts";
 import { SettingError } from "./settings.ts";
 import { getAway, getState } from "./state.ts";
-import { getStatistics } from "./statistics.ts";
+import { getStatistics, getTimes } from "./statistics.ts";
 
 const MAX_BODY = 20_000;
 const FILES: Record<string, [file: string, type: string]> = {
 	"/": ["index.html", "text/html; charset=utf-8"],
+	"/times": ["times.html", "text/html; charset=utf-8"],
+	"/times.js": ["times.js", "text/javascript; charset=utf-8"],
+	"/shared.js": ["shared.js", "text/javascript; charset=utf-8"],
 	"/app.js": ["app.js", "text/javascript; charset=utf-8"],
 	"/style.css": ["style.css", "text/css; charset=utf-8"],
 };
 
-/** What each page needs besides the queues. Only loaded while that page is open. */
+/** What each admin page needs besides the queues. Only loaded while that page is open. */
 const PAGES: Record<string, (guild: Guild, params: URLSearchParams) => unknown> = {
 	"/api/away": getAway,
 	"/api/access": getAccess,
-	"/api/statistics": (guild, params) => getStatistics(guild, params.get("days")),
+	"/api/statistics": getStatistics,
 	"/api/log": getLog,
 	"/api/person": (guild, params) => getPerson(guild, params.get("id")),
 	"/api/people": (guild, params) => searchPeople(guild, params.get("search")),
@@ -92,15 +95,16 @@ export namespace Website {
 				return;
 			}
 			if (pathname === "/login") {
-				const { state, url } = Auth.startLogin(baseUrl);
+				const { state, url } = Auth.startLogin(baseUrl, searchParams.get("page") === "times" ? "/times" : "/");
 				res.writeHead(302, { "Set-Cookie": cookie("login", state, 600), Location: url }).end();
 				return;
 			}
 			if (pathname === "/auth/callback") {
 				let token: string;
+				let page = Auth.getLoginPage(searchParams.get("state"));
 				let problem = "access";
 				try {
-					token = await Auth.finishLogin(baseUrl, searchParams.get("code"), searchParams.get("state"), cookies.login);
+					({ token, page } = await Auth.finishLogin(baseUrl, searchParams.get("code"), searchParams.get("state"), cookies.login));
 				}
 				catch (error) {
 					console.error("Website login failed:", (error as Error).message);
@@ -108,13 +112,18 @@ export namespace Website {
 				}
 				res.writeHead(302, {
 					"Set-Cookie": token ? [cookie("session", token, 7 * 24 * 60 * 60), cookie("login", "", 0)] : cookie("login", "", 0),
-					Location: token ? "/" : `/?problem=${problem}`,
+					Location: token ? page : `${page}?problem=${problem}`,
 				}).end();
 				return;
 			}
 			if (pathname === "/api/state") {
 				const { guild, admin, guilds } = await authorize(cookies.session, false);
 				sendJson(res, 200, await getState(guild, admin, guilds));
+				return;
+			}
+			if (pathname === "/api/times") {
+				const { guild, isAdmin } = await authorizeTimes(cookies.session);
+				sendJson(res, 200, { ...getTimes(guild, searchParams), isAdmin });
 				return;
 			}
 			if (Object.hasOwn(PAGES, pathname)) {
@@ -160,7 +169,7 @@ export namespace Website {
 		const guild = CLIENT.guilds.cache.get(session.guildId);
 		const admin = guild && await Auth.getAdmin(guild, session.userId, fresh);
 		if (!admin) {
-			Auth.logout(token);
+			if (!guild || !await Auth.canSeeTimes(guild, session.userId, fresh)) Auth.logout(token);
 			throw new HttpError(401, "You aren't an admin any more.");
 		}
 		let list = serverLists.get(session.userId);
@@ -169,6 +178,18 @@ export namespace Website {
 			serverLists.set(session.userId, list);
 		}
 		return { guild, admin, guilds: list.guilds };
+	}
+
+	/** Only for the queue times page. Everything else goes through `authorize`, which is for admins. */
+	async function authorizeTimes(token: string) {
+		const session = Auth.getSession(token);
+		if (!session) throw new HttpError(401, "Log in first.");
+		const guild = CLIENT.guilds.cache.get(session.guildId);
+		if (!guild || !await Auth.canSeeTimes(guild, session.userId, false)) {
+			Auth.logout(token);
+			throw new HttpError(401, "You don't have access any more.");
+		}
+		return { guild, isAdmin: Boolean(await Auth.getAdmin(guild, session.userId, false)) };
 	}
 
 	function readCookies(req: IncomingMessage): Record<string, string> {

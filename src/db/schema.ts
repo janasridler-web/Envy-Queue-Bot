@@ -49,6 +49,7 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 
 	// The message with the time away form's button
 	awayChannelId: text("away_channel_id").$type<Snowflake>(),
+	timesRoleId: text("times_role_id").$type<Snowflake>(), // can see the queue times page on the website
 	awayMessageId: text("away_message_id").$type<Snowflake>(),
 }));
 

@@ -48,12 +48,13 @@ export namespace StatisticsUtils {
 	}
 
 	/** How many people joined in each hour. Hours are counted from 1970, so the page can show them in the viewer's timezone. */
-	export function countJoinsByHour(guildId: Snowflake, days: bigint) {
+	export function countJoinsByHour(guildId: Snowflake, days: bigint, queueId?: bigint) {
 		const hour = sql<bigint>`${QUEUE_EVENT_TABLE.time} / ${HOUR_MS}`;
 		return db.select({ hour, total: count() })
 			.from(QUEUE_EVENT_TABLE)
 			.where(and(
 				eq(QUEUE_EVENT_TABLE.guildId, guildId),
+				queueId === undefined ? undefined : eq(QUEUE_EVENT_TABLE.queueId, queueId),
 				eq(QUEUE_EVENT_TABLE.type, QueueEvent.Joined),
 				gt(QUEUE_EVENT_TABLE.time, BigInt(Date.now()) - days * DAY_MS)
 			))
@@ -61,12 +62,13 @@ export namespace StatisticsUtils {
 	}
 
 	/** How long people waited before going to a party, by the hour they joined the queue. Hours are counted from 1970. */
-	export function getWaitsByHour(guildId: Snowflake, days: bigint) {
+	export function getWaitsByHour(guildId: Snowflake, days: bigint, queueId?: bigint) {
 		const hour = sql<bigint>`(${QUEUE_EVENT_TABLE.time} - ${QUEUE_EVENT_TABLE.waitMinutes} * ${MINUTE_MS}) / ${HOUR_MS}`;
 		return db.select({ hour, waitMinutes: sql<bigint>`TOTAL(${QUEUE_EVENT_TABLE.waitMinutes})`, total: count() })
 			.from(QUEUE_EVENT_TABLE)
 			.where(and(
 				eq(QUEUE_EVENT_TABLE.guildId, guildId),
+				queueId === undefined ? undefined : eq(QUEUE_EVENT_TABLE.queueId, queueId),
 				eq(QUEUE_EVENT_TABLE.type, QueueEvent.Accepted),
 				gt(QUEUE_EVENT_TABLE.time, BigInt(Date.now()) - days * DAY_MS)
 			))

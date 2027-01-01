@@ -1,3 +1,5 @@
+import { busyTimes, button, DAY_NAMES, duration, h, plural, queueFilter, waitTimes } from "/shared.js";
+
 const POLL_MS = 3000;
 const SETTINGS_ICON = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"></path><circle cx="16" cy="7" r="3"></circle><circle cx="8" cy="17" r="3"></circle></svg>';
 
@@ -21,6 +23,7 @@ let day = null; // YYYY-MM-DD
 let busy = false;
 let accessQueue = null; // null = all queues
 let days = 7;
+let gridQueue = null; // the queue in the statistics grids, null = all queues
 let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
 let foundPeople = null; // null = nothing searched for yet
@@ -34,33 +37,13 @@ const PAGES = {
 	log: { path: () => `/api/log?${new URLSearchParams(logFilters)}`, store: result => { changeLog = result; } },
 	away: { path: () => "/api/away", store: result => { away = result; } },
 	access: { path: () => "/api/access", store: result => { access = result; } },
-	statistics: { path: () => `/api/statistics?days=${days}`, store: result => { statistics = result; } },
+	statistics: { path: () => `/api/statistics?days=${days}&queue=${gridQueue ?? ""}`, store: result => { statistics = result; } },
 	people: { path: () => shownPerson && `/api/person?id=${shownPerson}`, store: result => { person = result; } },
 };
 
 // Everything goes through here, and text is only ever added as text, so names can't add anything to the page
-function h(tag, props = {}, ...children) {
-	const element = document.createElement(tag);
-	for (const [key, value] of Object.entries(props ?? {})) {
-		if (value === undefined || value === null || value === false) continue;
-		if (key.startsWith("on")) element.addEventListener(key.slice(2), value);
-		else if (key === "value" || key === "checked") element[key] = value;
-		else element.setAttribute(key, value === true ? "" : value);
-	}
-	element.append(...children.flat(3).filter(child => child !== undefined && child !== null && child !== false && child !== ""));
-	return element;
-}
-
-const button = (label, onclick, props) => h("button", { type: "button", onclick, ...props }, label);
-
-function duration(minutes) {
-	if (minutes < 60) return `${minutes}m`;
-	if (minutes < 1440) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-	return `${Math.floor(minutes / 1440)}d ${Math.floor(minutes % 1440 / 60)}h`;
-}
 
 const ago = minutes => (minutes < 1 ? "Just now" : `${duration(minutes)} ago`);
-const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
 // ====================================================================
 //                         Talking to the bot
@@ -179,7 +162,8 @@ function loginPage() {
 		h("p", { class: "muted" }, "For queue admins only."),
 		problem === "access" && h("p", { class: "problem", role: "alert" }, "You don't have access. Only people on the bot's admin list can use this site."),
 		problem === "login" && h("p", { class: "problem", role: "alert" }, "The login didn't work. Try again. If it keeps happening, check the bot's log."),
-		h("a", { href: "/login" }, "Log in with Discord")
+		h("a", { href: "/login" }, "Log in with Discord"),
+		h("p", { class: "muted small" }, "Looking for the queue times? ", h("a", { class: "plain", href: "/times" }, "Open queue times"))
 	);
 }
 
@@ -239,7 +223,7 @@ async function changeServer(id) {
 	await request("/api/server", { id }).catch(error => showToast(error.message));
 	away = access = statistics = person = changeLog = undefined;
 	logFilters = NO_FILTERS;
-	accessQueue = shownPerson = foundPeople = null;
+	accessQueue = gridQueue = shownPerson = foundPeople = null;
 	peopleSearch = "";
 	await refresh();
 }
@@ -566,7 +550,6 @@ function accessCard(title, hint, add, rows, empty, describe) {
 	);
 }
 
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const timezoneName = value => access.timezones.find(([id]) => id === value)?.[1] ?? value;
 
 /** Reads schedules that are just a time and days of the week. Others are edited as text. */
@@ -793,8 +776,12 @@ function openSchedule(row) {
 // ====================================================================
 
 const percent = (part, whole) => (whole ? `${Math.round(part / whole * 100)}%` : "0%");
-const hourName = hour => `${hour % 12 || 12}${hour < 12 ? "am" : "pm"}`;
-const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function chooseGridQueue(id) {
+	gridQueue = id;
+	render();
+	refresh();
+}
 
 function statisticsPage() {
 	const period = number => button(`${number} days`, () => { days = number; render(); refresh(); }, { "aria-pressed": String(days === number), "data-key": `days-${number}` });
@@ -825,8 +812,10 @@ function statisticsPage() {
 					h("td", {}, queue.missed ? `${queue.missed} (${percent(queue.missed, calls(queue))})` : "0")
 				)))
 			))),
-		busyTimes(),
-		waitTimes(),
+		h("div", { class: "top grid-top" }, h("h2", {}, "By hour"), h("a", { href: "/times" }, "Open the page for members")),
+		queueFilter(state.queues, gridQueue, chooseGridQueue),
+		busyTimes(statistics),
+		waitTimes(statistics),
 		mostMissed()
 	);
 }
@@ -844,64 +833,6 @@ function mostMissed() {
 		list("Who misses the most calls", "Of all time", missedCalls.people, "Nobody has missed a call.",
 			row => `${row.total} in total, ${row.recent} in ${missedCalls.days} days`),
 		list("Who misses the most activity checks", `Last ${missedChecks.days} days`, missedChecks.people, "Nobody has missed an activity check.", row => String(row.total)));
-}
-
-/** Adds up rows of [hour since 1970, ...numbers] for each hour of the week, in the viewer's own timezone. */
-function sumByHour(rows, size) {
-	const sums = LONG_DAYS.map(() => Array.from({ length: 24 }, () => new Array(size).fill(0)));
-	for (const [hour, ...numbers] of rows) {
-		const date = new Date(hour * 3_600_000);
-		numbers.forEach((number, index) => { sums[date.getDay()][date.getHours()][index] += number; });
-	}
-	return sums;
-}
-
-/** A grid of the week. `describe` gives each hour its step (1 is green, 5 is red, 0 is empty), text and tooltip. */
-function weekGrid({ title, hint, labels, cells, describe }) {
-	return h("section", { class: "card wide-card" },
-		h("h2", {}, title),
-		h("p", { class: "muted small" }, hint),
-		h("ul", { class: "heat-key small", "aria-label": "Colors" }, labels.map((label, index) => h("li", {}, h("i", { class: `heat-${index + 1}` }), label))),
-		h("div", { class: "scroll-x", tabindex: 0, role: "region", "aria-label": title }, h("table", { class: "heat" },
-			h("thead", {}, h("tr", {}, h("td"), cells[0].map((_, hour) => h("th", { scope: "col" }, hourName(hour))))),
-			h("tbody", {}, cells.map((row, index) => h("tr", {}, h("th", { scope: "row" }, DAY_NAMES[index]), row.map((cell, hour) => {
-				const { step, text, label } = describe(cell);
-				return h("td", { class: step ? `heat-${step}` : "", title: `${LONG_DAYS[index]} ${hourName(hour)}: ${label}` }, text);
-			}))))
-		)));
-}
-
-function busyTimes() {
-	const cells = sumByHour(statistics.hours, 1).map(row => row.map(([count]) => count));
-	const most = Math.max(...cells.flat());
-	const busiest = cells.findIndex(row => row.includes(most));
-	return weekGrid({
-		title: "Busiest times",
-		hint: `People joining a queue at each hour, in your timezone.${most > 0 ? ` Busiest: ${LONG_DAYS[busiest]} at ${hourName(cells[busiest].indexOf(most))}.` : ""}`,
-		labels: ["Quiet", "", "", "", "Busy"],
-		cells,
-		describe: count => ({ step: count && Math.ceil(count / most * 5), text: count ? String(count) : "", label: `${count} joined` }),
-	});
-}
-
-const WAIT_STEPS = [[30, "Under 30m"], [60, "30m to 1h"], [120, "1h to 2h"], [180, "2h to 3h"], [Infinity, "Over 3h"]];
-
-function waitTimes() {
-	return weekGrid({
-		title: "Average wait by hour",
-		hint: "How long it took to get into a party, by the hour people joined the queue, in your timezone. Hours with only a few people are less reliable, so hover to see how many.",
-		labels: WAIT_STEPS.map(([, label]) => label),
-		cells: sumByHour(statistics.waits, 2),
-		describe: ([waited, people]) => {
-			if (!people) return { step: 0, text: "", label: "nobody went to a party" };
-			const average = Math.round(waited / people);
-			return {
-				step: WAIT_STEPS.findIndex(([limit]) => average < limit) + 1,
-				text: average < 60 ? `${average}m` : `${(average / 60).toFixed(1)}h`,
-				label: `${duration(average)} on average, ${plural(people, "person", "people")}`,
-			};
-		},
-	});
 }
 
 // ====================================================================

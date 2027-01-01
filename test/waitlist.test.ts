@@ -639,8 +639,8 @@ globalThis.fetch = (async (url: any, options: any) => {
 	return realFetch(url, options);
 }) as any;
 
-async function logIn(u: string) {
-	const start = await fetch(`${SITE}/login`, { redirect: "manual" });
+async function logIn(u: string, page = "") {
+	const start = await fetch(`${SITE}/login${page && `?page=${page}`}`, { redirect: "manual" });
 	const cookie = start.headers.get("set-cookie").split(";")[0];
 	const loginState = new URL(start.headers.get("location")).searchParams.get("state");
 	const done = await fetch(`${SITE}/auth/callback?code=${u}&state=${loginState}`, { redirect: "manual", headers: { cookie } });
@@ -981,6 +981,63 @@ test("website: statistics count joins and how calls end", async () => {
 	assert.deepEqual([(await get(7)).queues[0].joined, (await get(30)).queues[0].joined, (await get(5)).days], [0, 3, 7]);
 	mock.timers.tick(83 * 24 * 60 * 60_000); await join("13");
 	assert.equal(db.select().from(schema.QUEUE_EVENT_TABLE).all().length, 1, "older than 90 days is deleted");
+});
+
+test("website: members with the chosen role see the queue times page, and nothing else", async () => {
+	const { session: admin } = await logIn("1");
+	const status = async (session: string, path: string) => (await fetch(`${SITE}${path}`, { headers: { cookie: session ?? "" } })).status;
+	const setRole = (timesRoleId: string) => siteAct(admin, { type: "saveBot", values: { timesRoleId } });
+	await join("10"); await join("11");
+	await minutes(60);
+	await call("20"); await press("10", find(main, "call-accept").customId, find(main, "call-accept"));
+
+	// Off until an admin picks a role
+	member("12").roles.cache.set(VIP, {});
+	assert.deepEqual(await logIn("12", "times"), { session: undefined, location: "/times?problem=access" });
+	assert.equal((await setRole(VIP)).status, 200);
+	assert.equal((await setRole("999")).status, 400, "not a role here");
+	assert.deepEqual(await logIn("13", "times"), { session: undefined, location: "/times?problem=access" });
+
+	// Members always land on the one page they can open
+	const { session, location } = await logIn("12");
+	assert.equal(location, "/times");
+	assert.equal((await logIn("1", "times")).location, "/times");
+	assert.equal((await logIn("1")).location, "/");
+	assert.equal(await status(session, "/times"), 200);
+
+	const times = await getPage(session, "times?days=7");
+	assert.deepEqual(Object.keys(times).sort(), ["days", "hours", "isAdmin", "queue", "queues", "server", "since", "waits"]);
+	assert.ok(!/Name1\d/.test(JSON.stringify(times)), "no names");
+	assert.equal(times.isAdmin, false);
+	assert.equal((await getPage(admin, "times")).isAdmin, true);
+	const total = (rows: any[]) => rows.reduce((sum, row) => sum + row.at(-1), 0);
+	assert.deepEqual([total(times.hours), total(times.waits)], [2, 1]);
+
+	// One queue at a time, on both pages
+	const [first, second] = times.queues.map((queue: any) => queue.id);
+	for (const [who, page] of [[session, "times"], [admin, "statistics"]]) {
+		const one = await getPage(who, `${page}?days=7&queue=${first}`), other = await getPage(who, `${page}?days=7&queue=${second}`), unknown = await getPage(who, `${page}?days=7&queue=999`);
+		assert.deepEqual([one, other, unknown].map(result => [result.queue, total(result.hours), total(result.waits)]), [[first, 2, 1], [second, 0, 0], [null, 2, 1]]);
+	}
+
+	// Everything else still says no, without ending their login
+	for (const path of ["state", "away", "access", "statistics", "log", "person?id=10", "people?search=Name"]) assert.equal(await status(session, `/api/${path}`), 401, path);
+	assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" })).status, 401);
+	assert.equal((await fetch(`${SITE}/api/server`, { method: "POST", headers: { cookie: session, origin: SITE }, body: JSON.stringify({ id: guild.id }) })).status, 403);
+	assert.equal(new Store(guild).dbQueues().size, 2);
+	assert.equal(await status(session, "/api/times"), 200);
+	assert.equal(await status(null, "/api/times"), 401);
+
+	// Losing the role, or the admin choosing None, ends it
+	member("12").roles.cache.clear();
+	await minutes(1);
+	assert.equal(await status(session, "/api/times"), 401);
+	member("12").roles.cache.set(VIP, {});
+	assert.equal(await status(session, "/api/times"), 401, "logged out for good");
+	const again = await logIn("12");
+	await setRole("");
+	assert.equal(await status(again.session, "/api/times"), 401);
+	member("12").roles.cache.clear();
 });
 
 test("website: what a person did in the last 24 hours", async () => {

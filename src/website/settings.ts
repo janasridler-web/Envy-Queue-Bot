@@ -153,6 +153,12 @@ export const BOT_SETTINGS: FieldGroup[] = [
 			{ key: "logScope", type: "select", label: "What to log", options: [[Scope.All, "Everything"], [Scope.Admin, "Admin actions only"], [Scope.NonAdmin, "Member actions only"]] },
 		],
 	},
+	{
+		name: "Queue times page",
+		fields: [
+			{ key: "timesRoleId", type: "select", label: "Role that can see it", hint: "The page at /times only shows the busiest times and average waits. Admins can always see it", options: roles },
+		],
+	},
 ];
 
 /** Settings for people's absences, which have nothing to do with queues. */

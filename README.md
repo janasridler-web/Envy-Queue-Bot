@@ -78,6 +78,7 @@ DISCORD_CLIENT_SECRET=your client secret
 - **Change log** can be filtered by kind of change, admin, period, person and queue. It goes back 90 days.
 - **Access** can give a role or person priority all the time, or only between certain times. The second one is saved as two schedules, so it also shows up in `/schedule get`. It also has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
 - **Statistics** counts joins, calls and waiting times for each queue, and for each hour of the week. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days. It also has the lists from `/afk statistics`.
+- **Queue times**, at `/times`, is a separate page for members. It only has the busiest times and average waits, without any names. Choose which role can see it in Bot settings. Nobody but admins can open it until you do.
 
 ## Commands for admins
 

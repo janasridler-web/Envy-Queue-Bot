@@ -10,14 +10,39 @@ const { TOP, TOP_CALL_DAYS, TOP_CHECK_DAYS } = StatisticsUtils;
 const PERIODS = [7, 30, 90];
 
 /** How the queues have been doing. The page works out percentages, and shows times in the viewer's timezone. */
-export async function getStatistics(guild: Guild, sentDays: string) {
-	buildStatistics(guild, sentDays); // starts looking up any new names
+export async function getStatistics(guild: Guild, params: URLSearchParams) {
+	buildStatistics(guild, params); // starts looking up any new names
 	await Names.settle(1500);
-	return buildStatistics(guild, sentDays);
+	return buildStatistics(guild, params);
 }
 
-function buildStatistics(guild: Guild, sentDays: string) {
-	const days = PERIODS.find(period => String(period) === sentDays) ?? PERIODS[0];
+const readDays = (params: URLSearchParams) => PERIODS.find(period => String(period) === params.get("days")) ?? PERIODS[0];
+
+/** For the two grids. `queue` in the address shows one queue only. */
+function getHours(guild: Guild, params: URLSearchParams) {
+	const days = BigInt(readDays(params));
+	const queue = [...new Store(guild).dbQueues().values()].find(({ id }) => String(id) === params.get("queue"));
+	return {
+		queue: queue ? String(queue.id) : null,
+		waits: StatisticsUtils.getWaitsByHour(guild.id, days, queue?.id).map(({ hour, waitMinutes, total }) => [Number(hour), Number(waitMinutes), Number(total)]),
+		hours: StatisticsUtils.countJoinsByHour(guild.id, days, queue?.id).map(({ hour, total }) => [Number(hour), Number(total)]),
+	};
+}
+
+/** The page for members. It must never have names or anything else only admins should see. */
+export function getTimes(guild: Guild, params: URLSearchParams) {
+	const first = StatisticsUtils.getFirstEventTime(guild.id);
+	return {
+		server: guild.name,
+		days: readDays(params),
+		since: first && Number(first),
+		queues: [...new Store(guild).dbQueues().values()].map(({ id, name }) => ({ id: String(id), name })),
+		...getHours(guild, params),
+	};
+}
+
+function buildStatistics(guild: Guild, params: URLSearchParams) {
+	const days = readDays(params);
 	const events = StatisticsUtils.countEvents(guild.id, BigInt(days));
 	const first = StatisticsUtils.getFirstEventTime(guild.id);
 	const describe = (userId: Snowflake) => ({ user: userId, name: Names.get(guild, userId).name });
@@ -48,7 +73,6 @@ function buildStatistics(guild: Guild, sentDays: string) {
 				waited: Number(find(QueueEvent.Accepted)?.waitMinutes ?? 0),
 			};
 		}),
-		waits: StatisticsUtils.getWaitsByHour(guild.id, BigInt(days)).map(({ hour, waitMinutes, total }) => [Number(hour), Number(waitMinutes), Number(total)]),
-		hours: StatisticsUtils.countJoinsByHour(guild.id, BigInt(days)).map(({ hour, total }) => [Number(hour), Number(total)]),
+		...getHours(guild, params),
 	};
 }

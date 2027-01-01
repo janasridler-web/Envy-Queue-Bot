@@ -140,7 +140,7 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 
 .login { min-height: 100vh; padding: 28px; display: grid; place-content: center; justify-items: center; gap: 18px; text-align: center; }
 .login .brand { font-size: 56px; }
-.login a { display: inline-flex; align-items: center; min-height: 50px; padding: 0 26px; border-radius: 10px; background: #4752c4; color: #fff; font-weight: 700; text-decoration: none; }
+.login a:not(.plain) { display: inline-flex; align-items: center; min-height: 50px; padding: 0 26px; border-radius: 10px; background: #4752c4; color: #fff; font-weight: 700; text-decoration: none; }
 .problem { max-width: 460px; color: var(--pink); font-weight: 600; }
 
 dialog { width: calc(100% - 32px); max-width: 460px; max-height: calc(100dvh - 32px); padding: 24px; background: #262b4e; color: inherit; border: 1px solid #565d96; border-radius: 16px; }
@@ -163,6 +163,12 @@ legend { padding: 0; margin-bottom: 6px; }
 .results button { min-height: 40px; text-align: left; font-weight: 500; }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .tabs button { padding: 0 14px; font-size: 15px; }
+.queue-tabs { margin-bottom: 18px; }
+.grid-top { margin: 30px 0 10px; }
+.grid-top h2 { flex: 1; margin: 0; }
+.heat tbody td { cursor: pointer; }
+.heat-details { min-height: 1.5em; margin-top: 8px; font-weight: 600; }
+a.plain, .grid-top a { color: var(--orange); }
 .tabs button[aria-pressed="true"] { background: var(--orange); color: var(--ink); }
 .fields { height: 400px; max-height: max(180px, calc(100dvh - 360px)); overflow: auto; border: solid #434a7d; border-width: 1px 0; padding: 4px 12px 4px 2px; }
 .fields.short { height: auto; }

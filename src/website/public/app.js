@@ -28,6 +28,7 @@ let gridQueue = null; // the queue in the statistics grids, null = all queues
 let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
 let showDeclined = false;
+let category = ""; // on the blacklist, "" = all of them
 let foundPeople = null; // null = nothing searched for yet
 
 const NO_FILTERS = { type: "", who: "", days: "90", search: "", pages: 1 };
@@ -791,10 +792,12 @@ function blacklistPage() {
 	if (!blacklist) return h("main", {}, h("h1", {}, "Blacklist"), h("p", { class: "muted" }, "Loading..."));
 	const { canReview, canSetUp, isSetUp, reports, declined, matches: same, entries } = blacklist;
 	const text = search.trim().toLowerCase();
-	const found = entries.filter(entry => !text || [entry.ign, entry.reason, ...entry.accounts.map(({ name }) => name)].some(value => value?.toLowerCase().includes(text)));
+	const found = entries.filter(entry => (!category || entry.categories.includes(category)) && (!text || [entry.ign, entry.guild, entry.reason, ...categoryNames(entry.categories), ...entry.accounts.map(({ name }) => name)].some(value => value?.toLowerCase().includes(text))));
+	const isFiltered = text || category;
 	const details = row => [
-		h("p", { class: "reason" }, row.reason),
-		row.proof && h("p", { class: "small" }, "Proof: ", withLinks(row.proof)),
+		row.guild && h("p", { class: "small" }, `Guild: ${row.guild}`),
+		row.categories && h("p", { class: "categories", "aria-label": "Categories" }, row.categories.length ? categoryNames(row.categories).map(name => h("span", {}, name)) : h("span", {}, "No category yet")),
+		h("p", { class: "reason" }, withLinks(row.reason)),
 		row.link && h("p", { class: "small" }, h("a", { class: "plain", href: row.link, target: "_blank", rel: "noopener noreferrer" }, "Open the report in Discord"), ", with any screenshots"),
 	];
 
@@ -802,9 +805,11 @@ function blacklistPage() {
 		h("div", { class: "top" },
 			h("div", {}, h("h1", {}, "Blacklist"), h("p", { class: "muted" }, "These players can't use any queue.")),
 			h("input", {
-				type: "search", "aria-label": "Search the blacklist", placeholder: "Name or reason", value: search, "data-key": "search",
+				type: "search", "aria-label": "Search the blacklist", placeholder: "Name, guild or reason", value: search, "data-key": "search",
 				oninput: event => { search = event.target.value; render(); },
 			}),
+			h("select", { "aria-label": "Category", "data-key": "category", onchange: event => { category = event.target.value; render(); } },
+				[["", "All categories"], ...blacklist.categories].map(([value, label]) => h("option", { value, selected: value === category }, label))),
 			canReview && button("Add a player", () => openPlayer(), { class: "outline", "data-key": "add-player" }),
 			canSetUp && button("Settings", openBlacklistSettings, { class: "outline", "aria-label": "Blacklist settings", "data-key": "blacklist-settings" })
 		),
@@ -816,7 +821,7 @@ function blacklistPage() {
 				h("p", { class: "muted small" }, `Reported by ${report.reporter}, ${dateTime(report.time)}${report.discord ? `. Their Discord: ${report.discord}` : ""}`),
 				details(report),
 				canReview && h("div", { class: "row-buttons" },
-					button("Approve", () => act({ type: "approveReport", id: report.id }), { class: "primary", "aria-label": `Approve the report about ${report.ign}`, "data-key": `approve-${report.id}` }),
+					button("Approve", () => openApprove(report), { class: "primary", "aria-label": `Approve the report about ${report.ign}`, "data-key": `approve-${report.id}` }),
 					button("Decline", () => openDecline(report), { "aria-label": `Decline the report about ${report.ign}`, "data-key": `decline-${report.id}` }))
 			)))),
 		same.length > 0 && h("section", { class: "waiting", "aria-label": "Same name" }, h("h2", {}, "Is this the same person?"),
@@ -824,12 +829,12 @@ function blacklistPage() {
 			h("div", { class: "cards" }, same.map(match => h("article", { class: "card" },
 				h("h3", {}, `${match.name} could be ${match.ign}`),
 				h("p", { class: "muted small" }, match.tag && `@${match.tag}`),
-				h("p", { class: "reason" }, match.reason),
+				h("p", { class: "reason" }, withLinks(match.reason)),
 				canReview && h("div", { class: "row-buttons" },
 					button("Yes, keep them out", () => act({ type: "answerMatch", id: match.id, isSame: true }), { class: "danger", "data-key": `same-${match.id}` }),
 					button("No, let them in", () => act({ type: "answerMatch", id: match.id, isSame: false }), { "data-key": `different-${match.id}` }))
 			)))),
-		h("h2", {}, text ? `${found.length} of ${plural(entries.length, "player", "players")}` : plural(entries.length, "player", "players")),
+		h("h2", {}, isFiltered ? `${found.length} of ${plural(entries.length, "player", "players")}` : plural(entries.length, "player", "players")),
 		found.length
 			? h("ul", { class: "log players" }, found.map(entry => h("li", {},
 				h("div", { class: "player" },
@@ -841,7 +846,7 @@ function blacklistPage() {
 					button("Edit", () => openPlayer(entry), { "aria-label": `Edit ${entry.ign}`, "data-key": `edit-player-${entry.id}` }),
 					button("Remove", () => openRemovePlayer(entry), { "aria-label": `Remove ${entry.ign}`, "data-key": `remove-player-${entry.id}` }))
 			)))
-			: h("p", { class: "none" }, text ? "Nobody on the blacklist matches." : "Nobody is on the blacklist."),
+			: h("p", { class: "none" }, isFiltered ? "Nobody on the blacklist matches." : "Nobody is on the blacklist."),
 		declined.length > 0 && h("details", { class: "declined", open: showDeclined, ontoggle: event => { showDeclined = event.target.open; } },
 			h("summary", { "data-key": "declined" }, `Declined reports (${declined.length})`),
 			h("p", { class: "muted small" }, "These are deleted after 90 days."),
@@ -850,6 +855,27 @@ function blacklistPage() {
 				details(report),
 				h("p", { class: "muted small" }, `Reported by ${report.reporter}, declined by ${report.by}${report.note ? `: ${report.note}` : ""}`))))))
 	);
+}
+
+const categoryNames = chosen => blacklist.categories.filter(([value]) => chosen.includes(value)).map(([, label]) => label);
+
+function categoryPicker(chosen = []) {
+	const boxes = blacklist.categories.map(([value]) => h("input", { type: "checkbox", value, checked: chosen.includes(value) }));
+	return {
+		get: () => boxes.filter(box => box.checked).map(box => box.value),
+		element: h("fieldset", {}, h("legend", {}, "Categories, choose everything that fits"),
+			h("div", { class: "checks two-columns" }, boxes.map((box, index) => h("label", {}, box, blacklist.categories[index][1])))),
+	};
+}
+
+function openApprove(report) {
+	const categories = categoryPicker();
+	openDialog({
+		title: `Add ${report.ign} to the blacklist`,
+		submitLabel: "Approve",
+		content: categories.element,
+		onsubmit: showError => act({ type: "approveReport", id: report.id, categories: categories.get() }, showError),
+	});
 }
 
 function openDecline(report) {
@@ -874,8 +900,9 @@ function openRemovePlayer(entry) {
 /** Adds a player, or changes one. */
 function openPlayer(entry) {
 	const ign = h("input", { type: "text", maxlength: 20, value: entry?.ign ?? "", autofocus: !entry });
-	const reason = h("textarea", { maxlength: 1000, rows: 4, value: entry?.reason ?? "" });
-	const proof = h("input", { type: "text", maxlength: 500, value: entry?.proof ?? "" });
+	const reason = h("textarea", { maxlength: 1500, rows: 4, value: entry?.reason ?? "" });
+	const guild = h("input", { type: "text", maxlength: 30, value: entry?.guild ?? "" });
+	const categories = categoryPicker(entry?.categories);
 	let userId = "";
 	const results = h("div", { class: "results", "aria-live": "polite" });
 	const person = h("input", {
@@ -900,8 +927,9 @@ function openPlayer(entry) {
 		submitLabel: entry ? "Save" : "Add",
 		content: h("div", { class: "scroll" },
 			labelled("Name in the game", ign, "One character, spelled exactly like in the game"),
-			labelled("What happened?", reason),
-			labelled("Links to proof (optional)", proof),
+			labelled("Guild (optional)", guild),
+			categories.element,
+			labelled("What happened?", reason, "With links to any proof"),
 			entry?.accounts.length > 0 && h("div", { class: "stack" }, h("span", {}, "Their Discord accounts"), entry.accounts.map(account => h("div", { class: "account-row" },
 				h("span", {}, account.name),
 				button("Remove", () => act({ type: "removePlayerAccount", id: account.id }, showError), { "aria-label": `Remove the account ${account.name}` })))),
@@ -911,7 +939,7 @@ function openPlayer(entry) {
 		onsubmit: showProblem => {
 			// Otherwise it looks like they were added when nobody was chosen
 			if (person.value.trim() && !userId) return showProblem("Choose the person from the list, or clear that box.");
-			return act({ type: entry ? "savePlayer" : "addPlayer", id: entry?.id, ign: ign.value, reason: reason.value, proof: proof.value, userId }, showProblem);
+			return act({ type: entry ? "savePlayer" : "addPlayer", id: entry?.id, ign: ign.value, guild: guild.value, categories: categories.get(), reason: reason.value, userId }, showProblem);
 		},
 	});
 }

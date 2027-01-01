@@ -27,7 +27,7 @@ import {
 } from "../db/schema.ts";
 import type { Store } from "../db/store.ts";
 import { BlacklistModal } from "../modals/blacklist.modal.ts";
-import { AccountStatus, LogType, MemberRemovalReason, ReportStatus } from "../types/db.types.ts";
+import { AccountStatus, BlacklistCategory, LogType, MemberRemovalReason, ReportStatus } from "../types/db.types.ts";
 import type { ButtonInteraction, ModalInteraction, SlashInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "./admin.utils.ts";
 import { CustomError, OnGuildBlacklistError } from "./error.utils.ts";
@@ -39,12 +39,13 @@ import { WebsiteLogUtils } from "./website-log.utils.ts";
 
 const MAX_WAITING_REPORTS = 5; // per person
 const KEEP_DECIDED_MS = 90n * 24n * 60n * 60_000n;
-const PAGE_LENGTH = 15;
+const PAGE_LENGTH = 10;
 
 export interface PlayerDetails {
 	ign: string;
 	reason: string;
-	proof?: string;
+	guildName?: string;
+	categories?: BlacklistCategory[];
 	userIds?: Snowflake[];
 }
 
@@ -64,9 +65,26 @@ export namespace GuildBlacklistUtils {
 	export const REMOVE_SURE_ID = "blacklist-remove-sure";
 	export const PAGE_ID = "blacklist-page";
 
-	export const MAX_REASON = 1000;
-	export const MAX_PROOF = 500;
+	export const MAX_REASON = 1500;
+	export const MAX_GUILD = 30;
 	export const MAX_NOTE = 300;
+
+	export const CATEGORIES: [value: BlacklistCategory, label: string][] = [
+		[BlacklistCategory.KillStealer, "KSer"],
+		[BlacklistCategory.Scammer, "Scammer (All Types)"],
+		[BlacklistCategory.Toxic, "Toxic"],
+		[BlacklistCategory.ChannelTakeover, "CH Takeover / Threats"],
+		[BlacklistCategory.DeathThreats, "Death Threats"],
+		[BlacklistCategory.SoldSpot, "Sold Spot"],
+		[BlacklistCategory.QueueSkipping, "Queue Skipping / Swap"],
+		[BlacklistCategory.Macro, "Macro / Botter"],
+		[BlacklistCategory.HuntedGuildies, "Hunted Guildies"],
+	];
+
+	/** Their names, in the order of the list. */
+	export function getCategoryNames(categories: BlacklistCategory[]) {
+		return CATEGORIES.filter(([value]) => categories.includes(value)).map(([, label]) => label);
+	}
 
 	// What someone typed when the form had a mistake, so they don't have to start again
 	const drafts = new Map<string, BlacklistModal.Values>();
@@ -117,13 +135,20 @@ export namespace GuildBlacklistUtils {
 	}
 
 	/** Cleans up what was typed. Throws an error that explains what's wrong with it. */
-	export function readDetails({ ign, reason, proof, userIds }: Partial<PlayerDetails>): PlayerDetails {
+	export function readDetails({ ign, reason, guildName, userIds }: Partial<PlayerDetails>): PlayerDetails {
 		const name = String(ign ?? "").trim();
 		if (!name) throw problem("Add their name in the game first.");
 		if (!/^[\p{L}\p{N}]{2,20}$/u.test(name)) throw problem("That isn't one name from the game. Names only have letters and numbers, so leave out spaces and symbols, and add one character at a time.");
 		const text = String(reason ?? "").trim().substring(0, MAX_REASON);
 		if (!text) throw problem("Say what happened first.");
-		return { ign: name, reason: text, proof: String(proof ?? "").trim().substring(0, MAX_PROOF) || null, userIds: userIds ?? [] };
+		return { ign: name, reason: text, guildName: String(guildName ?? "").trim().substring(0, MAX_GUILD) || null, userIds: userIds ?? [] };
+	}
+
+	/** Every player on the blacklist needs at least one. */
+	function readCategories(sent: unknown) {
+		const categories = CATEGORIES.map(([value]) => value).filter(value => Array.isArray(sent) && sent.includes(value));
+		if (!categories.length) throw problem("Choose at least one category.");
+		return categories;
 	}
 
 	const problem = (message: string) => new CustomError({ message, log: false });
@@ -260,10 +285,11 @@ export namespace GuildBlacklistUtils {
 	}
 
 	export async function add(store: Store, actor: GuildMember, sent: Partial<PlayerDetails>) {
-		const { ign, reason, proof, userIds } = readDetails(sent);
+		const { ign, reason, guildName, userIds } = readDetails(sent);
+		const categories = readCategories(sent.categories);
 		if (findByName(store.guild.id, ign)) throw problem(`${ign} is already on the blacklist.`);
 		const entry = db.insert(BLACKLIST_ENTRY_TABLE)
-			.values({ guildId: store.guild.id, ign, ignKey: toKey(ign), reason, proof, addedBy: actor.id, time: BigInt(Date.now()) }).returning().get();
+			.values({ guildId: store.guild.id, ign, ignKey: toKey(ign), reason, guildName, categories, addedBy: actor.id, time: BigInt(Date.now()) }).returning().get();
 		linkAccounts(entry, userIds);
 		record(store, actor.id, `added ${ign} to the blacklist`);
 		await enforce(store, entry);
@@ -273,10 +299,11 @@ export namespace GuildBlacklistUtils {
 	/** Adds the accounts that are given, and keeps the ones it had. */
 	export async function edit(store: Store, actor: GuildMember, id: bigint, sent: Partial<PlayerDetails>) {
 		const before = getEntry(store.guild.id, id);
-		const { ign, reason, proof, userIds } = readDetails(sent);
+		const { ign, reason, guildName, userIds } = readDetails(sent);
+		const categories = readCategories(sent.categories);
 		const other = findByName(store.guild.id, ign);
 		if (other && other.id !== id) throw problem(`${ign} is already on the blacklist.`);
-		const entry = db.update(BLACKLIST_ENTRY_TABLE).set({ ign, ignKey: toKey(ign), reason, proof }).where(eq(BLACKLIST_ENTRY_TABLE.id, id)).returning().get();
+		const entry = db.update(BLACKLIST_ENTRY_TABLE).set({ ign, ignKey: toKey(ign), reason, guildName, categories }).where(eq(BLACKLIST_ENTRY_TABLE.id, id)).returning().get();
 		if (entry.ignKey !== before.ignKey) {
 			// These were about the old name
 			const old = getAccounts(store.guild.id).filter(account => account.entryId === id && account.status !== AccountStatus.Same);
@@ -331,16 +358,19 @@ export namespace GuildBlacklistUtils {
 	//                                Reports
 	// ====================================================================
 
-	export async function approve(store: Store, actor: GuildMember, reportId: bigint) {
+	export async function approve(store: Store, actor: GuildMember, reportId: bigint, sentCategories: unknown) {
 		const report = getWaitingReport(store.guild.id, reportId);
+		const categories = readCategories(sentCategories);
 		// Other people may have reported the same player
 		const reports = getReports(store.guild.id, ReportStatus.Waiting).filter(other => other.ignKey === report.ignKey);
-		const entry = findByName(store.guild.id, report.ign) ?? db.insert(BLACKLIST_ENTRY_TABLE).values({
+		const existing = findByName(store.guild.id, report.ign); // added by hand since
+		const entry = existing ? addCategories(existing, categories) : db.insert(BLACKLIST_ENTRY_TABLE).values({
 			guildId: store.guild.id,
 			ign: report.ign,
 			ignKey: report.ignKey,
 			reason: report.reason,
-			proof: report.proof,
+			guildName: report.guildName,
+			categories,
 			reporterName: report.reporterName,
 			addedBy: actor.id,
 			time: BigInt(Date.now()),
@@ -350,10 +380,15 @@ export namespace GuildBlacklistUtils {
 		// Only the account on the report they looked at
 		if (report.userId) linkAccounts(entry, [report.userId]);
 		decide(reports, { status: ReportStatus.Approved, decidedBy: actor.id });
-		record(store, actor.id, `approved the report about ${report.ign}, who is now on the blacklist`);
+		record(store, actor.id, `approved the report about ${report.ign}, who is now on the blacklist for: ${getCategoryNames(categories).join(", ")}`);
 		await enforce(store, entry);
-		await finishReports(store, reports);
+		await finishReports(store, reports, entry.categories);
 		return report;
+	}
+
+	function addCategories(entry: DbBlacklistEntry, categories: BlacklistCategory[]) {
+		return db.update(BLACKLIST_ENTRY_TABLE).set({ categories: readCategories([...entry.categories, ...categories]) })
+			.where(eq(BLACKLIST_ENTRY_TABLE.id, entry.id)).returning().get();
 	}
 
 	export async function decline(store: Store, actor: GuildMember, reportId: bigint, note?: string) {
@@ -371,10 +406,10 @@ export namespace GuildBlacklistUtils {
 	}
 
 	/** Takes the buttons off the messages, and tells the people who sent the reports. */
-	async function finishReports(store: Store, reports: DbBlacklistReport[]) {
+	async function finishReports(store: Store, reports: DbBlacklistReport[], categories: BlacklistCategory[] = []) {
 		for (const { id } of reports) {
 			const report = getReport(store.guild.id, id);
-			await editMessage(store, report, getReportView(report));
+			await editMessage(store, report, getReportView(report, categories));
 			if (!report.reporterId) continue;
 			const reporter = await store.jsMember(report.reporterId);
 			const name = bold(escapeMarkdown(report.ign));
@@ -390,7 +425,7 @@ export namespace GuildBlacklistUtils {
 	async function submitReport(inter: ModalInteraction, values: BlacklistModal.Values) {
 		const { store } = inter;
 		if (!isSetUp(store)) throw problem("Reports aren't set up yet.");
-		const { ign, reason, proof } = readDetails(values);
+		const { ign, reason, guildName } = readDetails(values);
 		if (findByName(inter.guildId, ign)) throw problem(`${ign} is already on the blacklist.`);
 		const own = getReports(inter.guildId, ReportStatus.Waiting).filter(report => report.reporterId === inter.user.id);
 		if (own.some(report => report.ignKey === toKey(ign))) throw problem(`You've already reported ${ign}. An admin will look at it.`);
@@ -403,7 +438,7 @@ export namespace GuildBlacklistUtils {
 			ignKey: toKey(ign),
 			userId: values.userId ?? null,
 			reason,
-			proof,
+			guildName,
 			reporterId: inter.user.id,
 			reporterName: inter.member.displayName,
 			time: BigInt(Date.now()),
@@ -465,6 +500,12 @@ export namespace GuildBlacklistUtils {
 		await inter.respond({ content: answer, allowedMentions: { parse: [] } });
 	}
 
+	export async function submitApproval(inter: ModalInteraction, reportId: bigint, categories: string[]) {
+		verifyCanReview(inter.store, inter.member);
+		const report = await approve(inter.store, inter.member, reportId, categories);
+		await inter.respond({ content: `${bold(escapeMarkdown(report.ign))} is on the blacklist now.` });
+	}
+
 	export async function submitDecline(inter: ModalInteraction, reportId: bigint, note: string) {
 		verifyCanReview(inter.store, inter.member);
 		const report = await decline(inter.store, inter.member, reportId, note);
@@ -485,12 +526,9 @@ export namespace GuildBlacklistUtils {
 			case RETRY_ID:
 				await inter.showModal(BlacklistModal.getModal(drafts.get(draftKey(inter)) ?? { target: "report" }));
 				break;
-			case APPROVE_ID: {
-				await inter.deferReply({ ephemeral: true });
-				const report = await approve(store, member, BigInt(id));
-				await inter.respond(`${bold(escapeMarkdown(report.ign))} is on the blacklist now.`);
+			case APPROVE_ID:
+				await inter.showModal(BlacklistModal.getApproveModal(BigInt(id), getWaitingReport(inter.guildId, BigInt(id)).ign));
 				break;
-			}
 			case DECLINE_ID:
 				getWaitingReport(inter.guildId, BigInt(id));
 				await inter.showModal(BlacklistModal.getDeclineModal(BigInt(id)));
@@ -506,7 +544,7 @@ export namespace GuildBlacklistUtils {
 			}
 			case EDIT_ID: {
 				const entry = getEntry(inter.guildId, BigInt(id));
-				await inter.showModal(BlacklistModal.getModal({ target: id, ign: entry.ign, reason: entry.reason, proof: entry.proof }));
+				await inter.showModal(BlacklistModal.getModal({ target: id, ign: entry.ign, reason: entry.reason, guildName: entry.guildName, categories: entry.categories }));
 				break;
 			}
 			case REMOVE_ID: {
@@ -585,14 +623,15 @@ export namespace GuildBlacklistUtils {
 		}
 	}
 
-	function getReportView(report: DbBlacklistReport) {
+	function getReportView(report: DbBlacklistReport, categories: BlacklistCategory[] = []) {
 		const others = db.select({ total: count() }).from(BLACKLIST_REPORT_TABLE)
 			.where(and(eq(BLACKLIST_REPORT_TABLE.guildId, report.guildId), eq(BLACKLIST_REPORT_TABLE.ignKey, report.ignKey), ne(BLACKLIST_REPORT_TABLE.id, report.id))).get().total;
 		const embed = new EmbedBuilder()
 			.setTitle(escapeMarkdown(report.ign))
-			.setDescription(escapeMarkdown(report.reason).substring(0, 4000))
+			.setDescription(describeReason(report.reason))
 			.addFields(
-				...(report.proof ? [{ name: "Proof", value: describeProof(report.proof) }] : []),
+				...(categories.length ? [{ name: "Categories", value: getCategoryNames(categories).join(", ") }] : []),
+				{ name: "Guild", value: escapeMarkdown(report.guildName ?? "Not given"), inline: true },
 				...(report.userId ? [{ name: "Their Discord", value: userMention(report.userId), inline: true }] : []),
 				{ name: "Reported by", value: report.reporterId ? `${userMention(report.reporterId)} (${escapeMarkdown(report.reporterName)})` : escapeMarkdown(report.reporterName), inline: true },
 				...(others ? [{ name: "Other reports about them", value: `${others} in the last 90 days`, inline: true }] : [])
@@ -612,7 +651,7 @@ export namespace GuildBlacklistUtils {
 		return {
 			embeds: [new EmbedBuilder()
 				.setTitle(`Is this ${escapeMarkdown(entry.ign)}?`)
-				.setDescription(`${userMention(account.userId)}\n\n${bold(`Why ${escapeMarkdown(entry.ign)} is on the blacklist`)}\n${escapeMarkdown(entry.reason).substring(0, 3000)}`)],
+				.setDescription(`${userMention(account.userId)}\n\n${bold(`Why ${escapeMarkdown(entry.ign)} is on the blacklist`)}\n${describeReason(entry.reason)}`)],
 			components: [row(
 				button(`${SAME_ID}:${account.id}`, "Yes, keep them out", ButtonStyle.Danger),
 				button(`${DIFFERENT_ID}:${account.id}`, "No, let them in", ButtonStyle.Secondary)
@@ -636,9 +675,10 @@ export namespace GuildBlacklistUtils {
 		return {
 			embeds: [new EmbedBuilder()
 				.setTitle(escapeMarkdown(entry.ign))
-				.setDescription(escapeMarkdown(entry.reason).substring(0, 4000))
+				.setDescription(describeReason(entry.reason))
 				.addFields(
-					...(entry.proof ? [{ name: "Proof", value: describeProof(entry.proof) }] : []),
+					{ name: "Categories", value: getCategoryNames(entry.categories).join(", ") || "None yet" },
+					...(entry.guildName ? [{ name: "Guild", value: escapeMarkdown(entry.guildName) }] : []),
 					...(entry.messageId ? [{ name: "Report", value: messageLink(entry.channelId, entry.messageId, guildId) }] : []),
 					...(accounts.length ? [{ name: "Their Discord", value: accounts.slice(0, 20).map(({ userId }) => userMention(userId)).join(" ") }] : []),
 					{
@@ -657,11 +697,11 @@ export namespace GuildBlacklistUtils {
 		const pages = Math.max(1, Math.ceil(entries.length / PAGE_LENGTH));
 		const shown = Math.min(Math.max(page, 0), pages - 1);
 		const lines = entries.slice(shown * PAGE_LENGTH, (shown + 1) * PAGE_LENGTH)
-			.map(({ ign, reason }) => `- ${bold(escapeMarkdown(ign))}: ${escapeMarkdown(truncate(reason.replace(/\s+/g, " "), { length: 100 }))}`);
+			.map(({ ign, guildName, categories, reason }) => `- ${bold(escapeMarkdown(ign))}${guildName ? ` (${escapeMarkdown(guildName)})` : ""}, ${getCategoryNames(categories).join(", ") || "no category"}: ${escapeMarkdown(truncate(reason.replace(/\s+/g, " "), { length: 60 }))}`);
 		return {
 			embeds: [new EmbedBuilder()
 				.setTitle(`Blacklist (${entries.length})`)
-				.setDescription(lines.join("\n") || "Nobody is on the blacklist.")
+				.setDescription(lines.join("\n").substring(0, 4096) || "Nobody is on the blacklist.")
 				.setFooter(pages > 1 ? { text: `Page ${shown + 1} of ${pages}` } : null)],
 			components: pages > 1 ? [row(
 				button(`${PAGE_ID}:${shown - 1}`, "Previous", ButtonStyle.Secondary).setDisabled(shown === 0),
@@ -671,7 +711,8 @@ export namespace GuildBlacklistUtils {
 	}
 
 	/** Links stay clickable, but can't pretend to go somewhere else. */
-	const describeProof = (proof: string) => proof.replace(/[[\]]/g, "\\$&");
+	const describeReason = (reason: string) => reason.split(/(https?:\/\/[^\s<>()[\]]+)/)
+		.map((part, index) => (index % 2 ? part : escapeMarkdown(part))).join("").substring(0, 3500);
 
 	function button(customId: string, label: string, style: ButtonStyle) {
 		return new ButtonBuilder().setCustomId(customId).setLabel(label).setStyle(style);

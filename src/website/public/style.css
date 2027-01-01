@@ -103,6 +103,10 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .waiting .cards { margin-top: 10px; }
 .card h3, .player h3 { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
 .card .row-buttons { margin-top: 12px; }
+.categories { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.categories span, .log .categories span { flex: none; padding: 1px 10px; border: 1px solid #b99a52; border-radius: 12px; background: #43381d; color: var(--gold); font-size: 14px; font-weight: 600; }
+.top > select { height: 44px; min-width: 0; padding: 0 12px; background: var(--panel); border: 1px solid #565d96; border-radius: 8px; }
+.checks.two-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .reason { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log.players li { flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; }
 .player { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -250,4 +254,7 @@ a.plain, .grid-top a { color: var(--orange); }
 	.week .bar { padding: 0 3px; font-size: 12px; text-overflow: clip; }
 	.more { padding-left: 3px; }
 	.more span { display: none; }
+}
+@media (max-width: 700px) {
+	header nav { flex: 1 1 100%; }
 }

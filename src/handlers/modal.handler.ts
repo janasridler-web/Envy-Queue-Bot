@@ -31,6 +31,9 @@ export class ModalHandler implements Handler {
 		else if (this.inter.customId.startsWith(AwayModal.ID)) {
 			await AwayModal.handle(this.inter);
 		}
+		else if (this.inter.customId.startsWith(BlacklistModal.APPROVE_ID)) {
+			await BlacklistModal.handleApproval(this.inter);
+		}
 		else if (this.inter.customId.startsWith(BlacklistModal.DECLINE_ID)) {
 			await BlacklistModal.handleDecline(this.inter);
 		}

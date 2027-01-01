@@ -25,7 +25,7 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 		id: String(report.id),
 		ign: report.ign,
 		reason: report.reason,
-		proof: report.proof,
+		guild: report.guildName,
 		discord: name(report.userId),
 		reporter: report.reporterName,
 		time: Number(report.time),
@@ -37,6 +37,7 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 		canReview: GuildBlacklistUtils.canReview(store, viewer),
 		canSetUp,
 		isSetUp: GuildBlacklistUtils.isSetUp(store),
+		categories: GuildBlacklistUtils.CATEGORIES,
 		fields: canSetUp ? describeSettings(BLACKLIST_SETTINGS, guild) : [],
 		settings: canSetUp ? readSettings(BLACKLIST_SETTINGS, store.dbGuild()) : {},
 		reports: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Waiting).map(describeReport),
@@ -49,7 +50,8 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 			id: String(entry.id),
 			ign: entry.ign,
 			reason: entry.reason,
-			proof: entry.proof,
+			guild: entry.guildName,
+			categories: entry.categories,
 			reporter: entry.reporterName,
 			by: name(entry.addedBy),
 			time: Number(entry.time),
@@ -68,14 +70,15 @@ const review = (action: Action): Action => context => {
 const readPlayer = ({ body }: Context) => ({
 	ign: body.ign,
 	reason: body.reason,
-	proof: body.proof,
+	guildName: body.guild,
+	categories: body.categories,
 	userIds: body.userId ? [toUserId(body.userId)] : [],
 });
 
 // The change log entries are added by GuildBlacklistUtils, so that changes made in Discord are there too
 export const BLACKLIST_ACTIONS: Record<string, Action> = {
 	approveReport: review(async ({ store, admin, body }) => {
-		const report = await GuildBlacklistUtils.approve(store, admin, toId(body.id));
+		const report = await GuildBlacklistUtils.approve(store, admin, toId(body.id), body.categories);
 		return { message: `${report.ign} is on the blacklist now` };
 	}),
 	declineReport: review(async ({ store, admin, body }) => {

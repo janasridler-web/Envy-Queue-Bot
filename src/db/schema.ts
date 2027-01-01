@@ -5,6 +5,7 @@ import { get } from "lodash-es";
 import {
 	AccountStatus,
 	AwayActivity,
+	BlacklistCategory,
 	Color,
 	DisplayUpdateType,
 	LogType,
@@ -473,7 +474,8 @@ export const BLACKLIST_ENTRY_TABLE = sqliteTable("blacklist_entry", ({
 	ign: text("ign").notNull(),
 	ignKey: text("ign_key").notNull(), // for comparing
 	reason: text("reason").notNull(),
-	proof: text("proof"),
+	guildName: text("guild_name"), // the player's guild in the game
+	categories: text("categories", { mode: "json" }).$type<BlacklistCategory[]>().notNull().default([]),
 	reporterName: text("reporter_name"), // null if it was added without a report
 	addedBy: text("added_by").$type<Snowflake>().notNull(), // or who approved the report
 	time: integer("time").$type<bigint>().notNull(),
@@ -496,7 +498,7 @@ export const BLACKLIST_REPORT_TABLE = sqliteTable("blacklist_report", ({
 	ignKey: text("ign_key").notNull(),
 	userId: text("user_id").$type<Snowflake>(), // their Discord account, if it's known
 	reason: text("reason").notNull(),
-	proof: text("proof"),
+	guildName: text("guild_name"),
 	reporterId: text("reporter_id").$type<Snowflake>(),
 	reporterName: text("reporter_name").notNull(),
 	time: integer("time").$type<bigint>().notNull(),

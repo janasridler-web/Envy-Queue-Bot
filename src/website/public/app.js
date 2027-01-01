@@ -857,6 +857,7 @@ function busyTimes() {
 	return h("section", { class: "card wide-card" },
 		h("h2", {}, "Busiest times"),
 		h("p", { class: "muted small" }, "People joining a queue at each hour, in your timezone. ", most > 0 && `Busiest: ${LONG_DAYS[busiest]} at ${hourName(counts[busiest].indexOf(most))}.`),
+		h("div", { class: "heat-key small" }, h("span", {}, "Quiet"), [1, 2, 3, 4, 5].map(step => h("i", { class: `heat-${step}`, "aria-hidden": "true" })), h("span", {}, "Busy")),
 		h("div", { class: "scroll-x", tabindex: 0, role: "region", "aria-label": "Busiest times" }, h("table", { class: "heat" },
 			h("thead", {}, h("tr", {}, h("td"), counts[0].map((_, hour) => h("th", { scope: "col" }, hourName(hour))))),
 			h("tbody", {}, counts.map((row, index) => h("tr", {}, h("th", { scope: "row" }, DAY_NAMES[index]), row.map((count, hour) => h("td", {

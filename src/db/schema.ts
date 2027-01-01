@@ -3,6 +3,7 @@ import { index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-co
 import { get } from "lodash-es";
 
 import {
+	AccountStatus,
 	AwayActivity,
 	Color,
 	DisplayUpdateType,
@@ -12,6 +13,7 @@ import {
 	MissedType,
 	PullMessageDisplayType,
 	QueueEvent,
+	ReportStatus,
 	ScheduleCommand,
 	Scope,
 	TimestampType,
@@ -51,6 +53,12 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	awayChannelId: text("away_channel_id").$type<Snowflake>(),
 	timesRoleId: text("times_role_id").$type<Snowflake>(), // can see the queue times page on the website
 	awayMessageId: text("away_message_id").$type<Snowflake>(),
+
+	// The guild blacklist. Nobody can report players until there's a role and a channel for reviewing them.
+	blacklistRoleId: text("blacklist_role_id").$type<Snowflake>(),
+	blacklistReviewChannelId: text("blacklist_review_channel_id").$type<Snowflake>(),
+	blacklistFormChannelId: text("blacklist_form_channel_id").$type<Snowflake>(),
+	blacklistFormMessageId: text("blacklist_form_message_id").$type<Snowflake>(),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -455,6 +463,76 @@ export const AWAY_TABLE = sqliteTable("away", ({
 }));
 
 export type DbAway = typeof AWAY_TABLE.$inferSelect;
+
+
+// Players who can't use any queue, by their name in the game. Has nothing to do with BLACKLISTED_TABLE, which is for Discord accounts in one queue.
+export const BLACKLIST_ENTRY_TABLE = sqliteTable("blacklist_entry", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	ign: text("ign").notNull(),
+	ignKey: text("ign_key").notNull(), // for comparing
+	reason: text("reason").notNull(),
+	proof: text("proof"),
+	reporterName: text("reporter_name"), // null if it was added without a report
+	addedBy: text("added_by").$type<Snowflake>().notNull(), // or who approved the report
+	time: integer("time").$type<bigint>().notNull(),
+	// The report's message, which has the screenshots
+	channelId: text("channel_id").$type<Snowflake>(),
+	messageId: text("message_id").$type<Snowflake>(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.ignKey),
+}));
+
+export type DbBlacklistEntry = typeof BLACKLIST_ENTRY_TABLE.$inferSelect;
+
+
+export const BLACKLIST_REPORT_TABLE = sqliteTable("blacklist_report", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	ign: text("ign").notNull(),
+	ignKey: text("ign_key").notNull(),
+	userId: text("user_id").$type<Snowflake>(), // their Discord account, if it's known
+	reason: text("reason").notNull(),
+	proof: text("proof"),
+	reporterId: text("reporter_id").$type<Snowflake>(),
+	reporterName: text("reporter_name").notNull(),
+	time: integer("time").$type<bigint>().notNull(),
+	channelId: text("channel_id").$type<Snowflake>(),
+	messageId: text("message_id").$type<Snowflake>(),
+
+	status: text("status").$type<ReportStatus>().notNull().default(ReportStatus.Waiting),
+	decidedBy: text("decided_by").$type<Snowflake>(),
+	decidedTime: integer("decided_time").$type<bigint>(),
+	note: text("note"), // why it was declined
+}),
+(table) => ({
+	guildStatusIndex: index("blacklist_report_guild_id_status_index").on(table.guildId, table.status),
+}));
+
+export type DbBlacklistReport = typeof BLACKLIST_REPORT_TABLE.$inferSelect;
+
+
+// Discord accounts that belong, might belong, or don't belong to a player on the blacklist
+export const BLACKLIST_ACCOUNT_TABLE = sqliteTable("blacklist_account", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	entryId: integer("entry_id").$type<bigint>().notNull().references(() => BLACKLIST_ENTRY_TABLE.id, { onDelete: "cascade" }),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	status: text("status").$type<AccountStatus>().notNull(),
+	time: integer("time").$type<bigint>().notNull(),
+	channelId: text("channel_id").$type<Snowflake>(),
+	messageId: text("message_id").$type<Snowflake>(),
+}),
+(table) => ({
+	unq: unique().on(table.entryId, table.userId),
+	guildUserIndex: index("blacklist_account_guild_id_user_id_index").on(table.guildId, table.userId),
+}));
+
+export type DbBlacklistAccount = typeof BLACKLIST_ACCOUNT_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

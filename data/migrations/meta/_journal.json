@@ -99,6 +99,13 @@
       "when": 1798821369323,
       "tag": "0013_times_role",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798830769775,
+      "tag": "0014_guild_blacklist",
+      "breakpoints": true
     }
   ]
 }

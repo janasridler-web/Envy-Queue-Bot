@@ -10,6 +10,7 @@ import { CallDmsCommand } from "./commands/call-dms.command.ts";
 import { ClearCommand } from "./commands/clear.command.ts";
 import { DeleteMyDataCommand } from "./commands/delete-my-data.command.ts";
 import { DisplaysCommand } from "./commands/displays.command.ts";
+import { GuildBlacklistCommand } from "./commands/guild-blacklist.command.ts";
 import { HelpCommand } from "./commands/help.command.ts";
 import { JoinCommand } from "./commands/join.command.ts";
 import { LeaveCommand } from "./commands/leave.command.ts";
@@ -20,6 +21,7 @@ import { PositionsCommand } from "./commands/positions.command.ts";
 import { PrioritizeCommand } from "./commands/prioritize.command.ts";
 import { PullCommand } from "./commands/pull.command.ts";
 import { QueuesCommand } from "./commands/queues.command.ts";
+import { ReportCommand } from "./commands/report.command.ts";
 import { ScheduleCommand } from "./commands/schedule.command.ts";
 import { ShowCommand } from "./commands/show.command.ts";
 import { ShuffleCommand } from "./commands/shuffle.command.ts";
@@ -38,6 +40,7 @@ export const COMMANDS = new Collection<string, Command>([
 	[ClearCommand.ID, new ClearCommand()],
 	[DeleteMyDataCommand.ID, new DeleteMyDataCommand()],
 	[DisplaysCommand.ID, new DisplaysCommand()],
+	[GuildBlacklistCommand.ID, new GuildBlacklistCommand()],
 	[HelpCommand.ID, new HelpCommand()],
 	[JoinCommand.ID, new JoinCommand()],
 	[LeaveCommand.ID, new LeaveCommand()],
@@ -48,6 +51,7 @@ export const COMMANDS = new Collection<string, Command>([
 	[PrioritizeCommand.ID, new PrioritizeCommand()],
 	[PullCommand.ID, new PullCommand()],
 	[QueuesCommand.ID, new QueuesCommand()],
+	[ReportCommand.ID, new ReportCommand()],
 	[ScheduleCommand.ID, new ScheduleCommand()],
 	[ShowCommand.ID, new ShowCommand()],
 	[ShuffleCommand.ID, new ShuffleCommand()],

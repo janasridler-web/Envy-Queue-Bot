@@ -56,6 +56,16 @@ A form for people who'll be away for a while. It's separate from the queues, and
 
 After updating, run `npx drizzle-kit migrate` before starting the bot. The Docker image does this by itself.
 
+## Blacklist
+
+Players who can't use any queue, by their name in the game. Members report them, and a role decides.
+
+- `/guild-blacklist setup` picks the role that reviews reports, the private channel where reports are sent, and a channel for the **Report a player** button. Only people with the **Administrator** permission can use it. `/report` opens the same form.
+- Each report is posted with **Approve** and **Decline**. Only the chosen role and Discord administrators can press them, so being a bot admin isn't enough. The person who reported it gets a DM with the decision.
+- `/guild-blacklist list`, `find` and `add` show and change the blacklist. Bot admins can see it, but only reviewers can change it. It's also on the website.
+- If a player's Discord account is added, that account can't use the queues. Otherwise, the bot looks for their name in people's nicknames, display names and usernames. Anyone with the same name can't join until a reviewer says if it's them. Someone who uses a completely different name isn't noticed.
+- `/blacklist` is something else: it blocks Discord accounts or roles from single queues.
+
 ## Admin website
 
 An optional website for admins to see and control every queue in one place: calls, moving, removing and restoring people, settings, access lists, schedules, statistics, and a change log. It runs inside the bot, and is off unless both of these are in `.env`:

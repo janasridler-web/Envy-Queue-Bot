@@ -11,6 +11,7 @@ let state; // what the bot last sent
 let away; // the same for the calendar. This and the ones below are only loaded while that page is open.
 let access;
 let statistics;
+let blacklist;
 let person;
 let lastJson = "";
 let loggedOut = false;
@@ -26,6 +27,7 @@ let days = 7;
 let gridQueue = null; // the queue in the statistics grids, null = all queues
 let shownPerson = null; // the id of the person whose page is open
 let peopleSearch = "";
+let showDeclined = false;
 let foundPeople = null; // null = nothing searched for yet
 
 const NO_FILTERS = { type: "", who: "", days: "90", search: "", pages: 1 };
@@ -36,6 +38,7 @@ let selectTime = 0; // when they last touched a dropdown
 const PAGES = {
 	log: { path: () => `/api/log?${new URLSearchParams(logFilters)}`, store: result => { changeLog = result; } },
 	away: { path: () => "/api/away", store: result => { away = result; } },
+	blacklist: { path: () => "/api/blacklist", store: result => { blacklist = result; } },
 	access: { path: () => "/api/access", store: result => { access = result; } },
 	statistics: { path: () => `/api/statistics?days=${days}&queue=${gridQueue ?? ""}`, store: result => { statistics = result; } },
 	people: { path: () => shownPerson && `/api/person?id=${shownPerson}`, store: result => { person = result; } },
@@ -173,7 +176,7 @@ function page() {
 		h("header", {},
 			h("span", { class: "brand" }, "Envy Queue Bot"),
 			h("nav", { "aria-label": "Pages" }, 
-				tab("queues", "Queues"), tab("people", "People"), tab("away", "Absences"), tab("access", "Access"), tab("statistics", "Statistics"), tab("log", "Change log"),
+				tab("queues", "Queues"), tab("people", "People"), tab("away", "Absences"), tab("blacklist", "Blacklist"), tab("access", "Access"), tab("statistics", "Statistics"), tab("log", "Change log"),
 				button("Bot settings", () => openSettings(null), { "data-key": "bot-settings" })),
 			h("div", { class: "account" },
 				state.guilds.length > 1
@@ -185,7 +188,7 @@ function page() {
 			)
 		),
 		offline && h("div", { class: "offline", role: "alert" }, "I can't reach the bot, so this may be out of date. Trying again..."),
-		{ queues: queuesPage, people: peoplePage, away: awayPage, access: accessPage, statistics: statisticsPage, log: logPage }[view](),
+		{ queues: queuesPage, people: peoplePage, away: awayPage, blacklist: blacklistPage, access: accessPage, statistics: statisticsPage, log: logPage }[view](),
 	].filter(Boolean);
 }
 
@@ -221,14 +224,14 @@ async function logOut() {
 
 async function changeServer(id) {
 	await request("/api/server", { id }).catch(error => showToast(error.message));
-	away = access = statistics = person = changeLog = undefined;
+	away = access = blacklist = statistics = person = changeLog = undefined;
 	logFilters = NO_FILTERS;
 	accessQueue = gridQueue = shownPerson = foundPeople = null;
 	peopleSearch = "";
 	await refresh();
 }
 
-const LOG_TYPES = [["", "Everything"], ["calls", "Calls"], ["people", "People"], ["access", "Access"], ["settings", "Settings"], ["missed", "Missed"]];
+const LOG_TYPES = [["", "Everything"], ["calls", "Calls"], ["people", "People"], ["access", "Access"], ["blacklist", "Blacklist"], ["settings", "Settings"], ["missed", "Missed"]];
 const LOG_PERIODS = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
 
 let logTimer;
@@ -478,7 +481,7 @@ const card = (title, rows, empty, describe) => h("section", { class: "card" },
 
 const LISTS = {
 	Priority: { title: "Priority", hint: "These people go ahead of everyone else, all the time or at certain times. Lower numbers go first.", empty: "Nobody has priority." },
-	Blacklist: { title: "Blacklist", hint: "These people can't join.", empty: "Nobody is blocked." },
+	Blacklist: { title: "Blocked from a queue", hint: "These Discord accounts or roles can't join. To keep a player out of every queue, use the Blacklist page.", empty: "Nobody is blocked." },
 	Whitelist: { title: "Whitelist", hint: "If anyone is on this list, only they can join.", empty: "Everyone can join." },
 };
 
@@ -681,7 +684,7 @@ function openAccess(kind, row) {
 	const others = row?.times ? access.times.filter(other => other.id !== row.id && describe(other) === describe(row)) : [];
 	const alsoOthers = h("input", { type: "checkbox" });
 	openDialog({
-		title: row ? `Priority of ${row.name}` : { Priority: "Give priority", Blacklist: "Block someone", Whitelist: "Add to the whitelist", Admin: "Add a bot admin" }[kind],
+		title: row ? `Priority of ${row.name}` : { Priority: "Give priority", Blacklist: "Block from a queue", Whitelist: "Add to the whitelist", Admin: "Add a bot admin" }[kind],
 		submitLabel: row ? "Save" : kind === "Blacklist" ? "Block" : "Add",
 		content: h("div", { class: "scroll" },
 			kind === "Blacklist" && h("p", {}, "They're removed straight away if they're waiting in these queues."),
@@ -769,6 +772,155 @@ function openSchedule(row) {
 			reason: reason.value,
 		}, showError),
 	});
+}
+
+// ====================================================================
+//                             Blacklist
+// ====================================================================
+
+const dayOf = time => new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+/** Text with its links clickable. Only real web addresses become links. */
+function withLinks(text) {
+	return text.split(/(https?:\/\/[^\s<>"]+)/).map((part, index) => (index % 2
+		? h("a", { class: "plain", href: part, target: "_blank", rel: "noopener noreferrer" }, part)
+		: part));
+}
+
+function blacklistPage() {
+	if (!blacklist) return h("main", {}, h("h1", {}, "Blacklist"), h("p", { class: "muted" }, "Loading..."));
+	const { canReview, canSetUp, isSetUp, reports, declined, matches: same, entries } = blacklist;
+	const text = search.trim().toLowerCase();
+	const found = entries.filter(entry => !text || [entry.ign, entry.reason, ...entry.accounts.map(({ name }) => name)].some(value => value?.toLowerCase().includes(text)));
+	const details = row => [
+		h("p", { class: "reason" }, row.reason),
+		row.proof && h("p", { class: "small" }, "Proof: ", withLinks(row.proof)),
+		row.link && h("p", { class: "small" }, h("a", { class: "plain", href: row.link, target: "_blank", rel: "noopener noreferrer" }, "Open the report in Discord"), ", with any screenshots"),
+	];
+
+	return h("main", {},
+		h("div", { class: "top" },
+			h("div", {}, h("h1", {}, "Blacklist"), h("p", { class: "muted" }, "These players can't use any queue.")),
+			h("input", {
+				type: "search", "aria-label": "Search the blacklist", placeholder: "Name or reason", value: search, "data-key": "search",
+				oninput: event => { search = event.target.value; render(); },
+			}),
+			canReview && button("Add a player", () => openPlayer(), { class: "outline", "data-key": "add-player" }),
+			canSetUp && button("Settings", openBlacklistSettings, { class: "outline", "aria-label": "Blacklist settings", "data-key": "blacklist-settings" })
+		),
+		!canReview && h("p", { class: "notice" }, "You can see the blacklist, but only people with the role for reviewing reports can change it."),
+		!isSetUp && h("p", { class: "notice" }, "Members can't report players yet. ", canSetUp ? "Press Settings to choose who reviews reports and where they're sent." : "A server administrator has to choose who reviews reports."),
+		reports.length > 0 && h("section", { class: "waiting", "aria-label": "Reports" }, h("h2", {}, `${plural(reports.length, "report", "reports")} to review`),
+			h("div", { class: "cards" }, reports.map(report => h("article", { class: "card" },
+				h("h3", {}, report.ign),
+				h("p", { class: "muted small" }, `Reported by ${report.reporter}, ${dateTime(report.time)}${report.discord ? `. Their Discord: ${report.discord}` : ""}`),
+				details(report),
+				canReview && h("div", { class: "row-buttons" },
+					button("Approve", () => act({ type: "approveReport", id: report.id }), { class: "primary", "aria-label": `Approve the report about ${report.ign}`, "data-key": `approve-${report.id}` }),
+					button("Decline", () => openDecline(report), { "aria-label": `Decline the report about ${report.ign}`, "data-key": `decline-${report.id}` }))
+			)))),
+		same.length > 0 && h("section", { class: "waiting", "aria-label": "Same name" }, h("h2", {}, "Is this the same person?"),
+			h("p", { class: "muted" }, "They have the same name as someone on the blacklist. They can't join a queue until this is answered, but keep a spot they already have."),
+			h("div", { class: "cards" }, same.map(match => h("article", { class: "card" },
+				h("h3", {}, `${match.name} could be ${match.ign}`),
+				h("p", { class: "muted small" }, match.tag && `@${match.tag}`),
+				h("p", { class: "reason" }, match.reason),
+				canReview && h("div", { class: "row-buttons" },
+					button("Yes, keep them out", () => act({ type: "answerMatch", id: match.id, isSame: true }), { class: "danger", "data-key": `same-${match.id}` }),
+					button("No, let them in", () => act({ type: "answerMatch", id: match.id, isSame: false }), { "data-key": `different-${match.id}` }))
+			)))),
+		h("h2", {}, text ? `${found.length} of ${plural(entries.length, "player", "players")}` : plural(entries.length, "player", "players")),
+		found.length
+			? h("ul", { class: "log players" }, found.map(entry => h("li", {},
+				h("div", { class: "player" },
+					h("h3", {}, entry.ign),
+					details(entry),
+					entry.accounts.length > 0 && h("p", { class: "small" }, `Discord: ${entry.accounts.map(({ name }) => name).join(", ")}`),
+					h("p", { class: "muted small" }, `${entry.reporter ? `Reported by ${entry.reporter}, approved` : "Added"} by ${entry.by}, ${dayOf(entry.time)}`)),
+				canReview && h("div", { class: "row-buttons" },
+					button("Edit", () => openPlayer(entry), { "aria-label": `Edit ${entry.ign}`, "data-key": `edit-player-${entry.id}` }),
+					button("Remove", () => openRemovePlayer(entry), { "aria-label": `Remove ${entry.ign}`, "data-key": `remove-player-${entry.id}` }))
+			)))
+			: h("p", { class: "none" }, text ? "Nobody on the blacklist matches." : "Nobody is on the blacklist."),
+		declined.length > 0 && h("details", { class: "declined", open: showDeclined, ontoggle: event => { showDeclined = event.target.open; } },
+			h("summary", { "data-key": "declined" }, `Declined reports (${declined.length})`),
+			h("p", { class: "muted small" }, "These are deleted after 90 days."),
+			h("ul", { class: "log players" }, declined.map(report => h("li", {}, h("div", { class: "player" },
+				h("h3", {}, report.ign),
+				details(report),
+				h("p", { class: "muted small" }, `Reported by ${report.reporter}, declined by ${report.by}${report.note ? `: ${report.note}` : ""}`))))))
+	);
+}
+
+function openDecline(report) {
+	const note = h("input", { type: "text", maxlength: 300 });
+	openDialog({
+		title: `Decline the report about ${report.ign}`,
+		submitLabel: "Decline",
+		content: labelled("Why? (optional)", note, `${report.reporter} will see this`),
+		onsubmit: showError => act({ type: "declineReport", id: report.id, note: note.value }, showError),
+	});
+}
+
+function openRemovePlayer(entry) {
+	openDialog({
+		title: `Take ${entry.ign} off the blacklist?`,
+		submitLabel: "Remove",
+		content: h("p", {}, "They'll be able to use the queues again."),
+		onsubmit: showError => act({ type: "removePlayer", id: entry.id }, showError),
+	});
+}
+
+/** Adds a player, or changes one. */
+function openPlayer(entry) {
+	const ign = h("input", { type: "text", maxlength: 20, value: entry?.ign ?? "", autofocus: !entry });
+	const reason = h("textarea", { maxlength: 1000, rows: 4, value: entry?.reason ?? "" });
+	const proof = h("input", { type: "text", maxlength: 500, value: entry?.proof ?? "" });
+	let userId = "";
+	const results = h("div", { class: "results", "aria-live": "polite" });
+	const person = h("input", {
+		type: "search", placeholder: "Start of their name",
+		oninput: event => findPeople(event.target.value, people => {
+			userId = "";
+			if (!Array.isArray(people) || !people.length) {
+				results.replaceChildren(people ? "Nobody's name starts with that." : "");
+				if (typeof people === "string") results.replaceChildren(people);
+				return;
+			}
+			results.replaceChildren(...people.slice(0, 6).map(({ user, name, tag }) => button(`${name} (@${tag})`, () => {
+				userId = user;
+				person.value = name;
+				results.replaceChildren(h("span", {}, "Chosen: ", h("b", {}, name)));
+			})));
+		}),
+	});
+	const showError = message => { dialog.querySelector(".error").textContent = message; };
+	openDialog({
+		title: entry ? `Edit ${entry.ign}` : "Add a player",
+		submitLabel: entry ? "Save" : "Add",
+		content: h("div", { class: "scroll" },
+			labelled("Name in the game", ign, "One character, spelled exactly like in the game"),
+			labelled("What happened?", reason),
+			labelled("Links to proof (optional)", proof),
+			entry?.accounts.length > 0 && h("div", { class: "stack" }, h("span", {}, "Their Discord accounts"), entry.accounts.map(account => h("div", { class: "account-row" },
+				h("span", {}, account.name),
+				button("Remove", () => act({ type: "removePlayerAccount", id: account.id }, showError), { "aria-label": `Remove the account ${account.name}` })))),
+			labelled(entry?.accounts.length ? "Add another Discord account" : "Their Discord account (optional)", person, "They're taken out of the queues straight away"),
+			results
+		),
+		onsubmit: showProblem => {
+			// Otherwise it looks like they were added when nobody was chosen
+			if (person.value.trim() && !userId) return showProblem("Choose the person from the list, or clear that box.");
+			return act({ type: entry ? "savePlayer" : "addPlayer", id: entry?.id, ign: ign.value, reason: reason.value, proof: proof.value, userId }, showProblem);
+		},
+	});
+}
+
+function openBlacklistSettings() {
+	const again = blacklist.settings.blacklistFormChannelId && h("div", { class: "field" },
+		h("span", {}, "Post the report button again", h("small", {}, "If its message was deleted, or other messages have pushed it up")),
+		button("Post again", () => act({ type: "postReportForm" }, message => { dialog.querySelector(".error").textContent = message; })));
+	openSettingsDialog({ title: "Blacklist settings", groups: blacklist.fields, original: blacklist.settings, action: { type: "saveBlacklistSettings" }, extra: again });
 }
 
 // ====================================================================

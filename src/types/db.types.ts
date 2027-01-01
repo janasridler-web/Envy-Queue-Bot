@@ -28,6 +28,20 @@ export enum LogType {
 	Settings = "settings",
 	// people the bot removed for not answering
 	Missed = "missed",
+	Blacklist = "blacklist",
+}
+
+export enum ReportStatus {
+	Waiting = "waiting",
+	Approved = "approved",
+	Declined = "declined",
+}
+
+export enum AccountStatus {
+	// has the same name, and nobody has checked yet
+	Possible = "possible",
+	Same = "same",
+	Different = "different",
 }
 
 export enum AwayActivity {

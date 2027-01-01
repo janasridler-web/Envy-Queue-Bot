@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 
-import type { Guild } from "discord.js";
+import type { Guild, GuildMember } from "discord.js";
 
 import { CLIENT } from "../client/client.ts";
 import { getAccess } from "./access.ts";
 import { runAction } from "./actions.ts";
 import { Auth } from "./auth.ts";
+import { getBlacklist } from "./blacklist.ts";
 import { ActionError } from "./context.ts";
 import { getLog } from "./log.ts";
 import { getPerson, searchPeople } from "./people.ts";
@@ -25,7 +26,8 @@ const FILES: Record<string, [file: string, type: string]> = {
 };
 
 /** What each admin page needs besides the queues. Only loaded while that page is open. */
-const PAGES: Record<string, (guild: Guild, params: URLSearchParams) => unknown> = {
+const PAGES: Record<string, (guild: Guild, params: URLSearchParams, viewer: GuildMember) => unknown> = {
+	"/api/blacklist": (guild, _, viewer) => getBlacklist(guild, viewer),
 	"/api/away": getAway,
 	"/api/access": getAccess,
 	"/api/statistics": getStatistics,
@@ -127,8 +129,8 @@ export namespace Website {
 				return;
 			}
 			if (Object.hasOwn(PAGES, pathname)) {
-				const { guild } = await authorize(cookies.session, false);
-				sendJson(res, 200, await PAGES[pathname](guild, searchParams));
+				const { guild, admin } = await authorize(cookies.session, false);
+				sendJson(res, 200, await PAGES[pathname](guild, searchParams, admin));
 				return;
 			}
 		}

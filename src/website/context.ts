@@ -29,6 +29,7 @@ export type Action = (context: Context) => Promise<ActionResult>;
 const LOG_TYPES: Record<string, LogType> = {
 	...Object.fromEntries(["call", "cancelCall", "putBack"].map(type => [type, LogType.Calls])),
 	...Object.fromEntries(["move", "remove", "restore", "endHold", "extendHold"].map(type => [type, LogType.People])),
+	...Object.fromEntries(["saveBlacklistSettings", "postReportForm"].map(type => [type, LogType.Blacklist])),
 	...Object.fromEntries(["Priority", "Times", "Blacklist", "Whitelist", "Admin", "Schedule"]
 		.flatMap(list => ["add", "save", "remove"].map(verb => [`${verb}${list}`, LogType.Access]))),
 };

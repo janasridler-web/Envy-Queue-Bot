@@ -6,6 +6,7 @@ import { ARCHIVED_MEMBER_TABLE, type DbArchivedMember, type DbQueue } from "../d
 import type { Store } from "../db/store.ts";
 import { MemberRemovalReason } from "../types/db.types.ts";
 import { DisplayUtils } from "./display.utils.ts";
+import { GuildBlacklistUtils } from "./guild-blacklist.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
 import { PersonLogUtils } from "./person-log.utils.ts";
 import { PriorityUtils } from "./priority.utils.ts";
@@ -32,6 +33,7 @@ export namespace RestoreUtils {
 		if (!queue) throw new Error("That queue has been deleted.");
 		const jsMember = await store.jsMember(archived.userId);
 		if (!jsMember) throw new Error("They're no longer in the server.");
+		await GuildBlacklistUtils.verifyAllowed(store, jsMember);
 
 		// If they've joined again in the meantime, this moves them
 		store.insertMember({

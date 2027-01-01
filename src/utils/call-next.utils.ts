@@ -23,6 +23,8 @@ import type { ButtonInteraction, ModalInteraction } from "../types/interaction.t
 import { AdminUtils } from "./admin.utils.ts";
 import { ClientUtils } from "./client.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
+import { OnGuildBlacklistError } from "./error.utils.ts";
+import { GuildBlacklistUtils } from "./guild-blacklist.utils.ts";
 import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
 import { PersonLogUtils } from "./person-log.utils.ts";
@@ -466,6 +468,7 @@ export namespace CallNextUtils {
 	}
 
 	function giveSpotBack(store: Store, accepted: DbAcceptedCall) {
+		if (GuildBlacklistUtils.isAccountBlocked(accepted.guildId, accepted.userId)) throw new OnGuildBlacklistError("This person");
 		db.delete(ACCEPTED_CALL_TABLE).where(eq(ACCEPTED_CALL_TABLE.id, accepted.id)).run();
 		store.insertMember({
 			guildId: accepted.guildId,

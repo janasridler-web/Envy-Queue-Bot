@@ -98,6 +98,19 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .ranking li > :last-child { flex: none; }
 .nothing-yet { margin-bottom: 18px; }
 .queue-tabs { margin-bottom: 18px; }
+.notice { max-width: 860px; margin-bottom: 18px; padding: 12px 16px; background: #2b3a66; border: 1px solid #8fb4ff; border-radius: 10px; }
+.waiting { margin-bottom: 28px; }
+.waiting .cards { margin-top: 10px; }
+.card h3, .player h3 { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.card .row-buttons { margin-top: 12px; }
+.reason { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log.players li { flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; }
+.player { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.declined { margin-top: 26px; }
+.declined summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-weight: 600; }
+.account-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+dialog textarea { padding: 10px 12px; background: var(--ground); color: inherit; font: inherit; border: 1px solid var(--field-line); border-radius: 8px; resize: vertical; }
+@media (max-width: 560px) { .log.players li { flex-wrap: wrap; } .log.players .player { flex: 1 1 100%; } }
 .found { max-width: 560px; display: flex; flex-direction: column; gap: 6px; }
 .found button { width: 100%; padding: 8px 16px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); text-align: left; overflow-wrap: anywhere; }
 
@@ -163,7 +176,6 @@ legend { padding: 0; margin-bottom: 6px; }
 .results button { min-height: 40px; text-align: left; font-weight: 500; }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .tabs button { padding: 0 14px; font-size: 15px; }
-.queue-tabs { margin-bottom: 18px; }
 .grid-top { margin: 30px 0 10px; }
 .grid-top h2 { flex: 1; margin: 0; }
 .heat tbody td { cursor: pointer; }

@@ -100,6 +100,10 @@ export class HelpCommand extends EveryoneCommand {
 						value: "Tell the admins when you'll be away for a while",
 					},
 					{
+						name: commandMention("report"),
+						value: "Report a player who should be on the guild's blacklist",
+					},
+					{
 						name: commandMention("leave"),
 						value: "Leave queues",
 					},
@@ -161,6 +165,10 @@ export class HelpCommand extends EveryoneCommand {
 					{
 						name: commandMention("displays", "get"),
 						value: "Manage display channels",
+					},
+					{
+						name: commandMention("guild-blacklist", "list"),
+						value: "See the players who can't use any queue, and change them if you review reports",
 					},
 					{
 						name: commandMention("logging", "get"),

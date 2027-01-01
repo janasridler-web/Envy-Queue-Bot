@@ -16,6 +16,7 @@ import { MemberUtils } from "../utils/member.utils.ts";
 import { QueueUtils } from "../utils/queue.utils.ts";
 import { RestoreUtils } from "../utils/restore.utils.ts";
 import { ACCESS_ACTIONS } from "./access.ts";
+import { BLACKLIST_ACTIONS } from "./blacklist.ts";
 import { type Action, ActionError, type ActionResult, type Context, getName, getPostableChannel, record, toId, toUserId } from "./context.ts";
 import { AWAY_SETTINGS, BOT_SETTINGS, parseSettings, QUEUE_SETTINGS, SettingError } from "./settings.ts";
 
@@ -37,6 +38,7 @@ const ACTIONS: Record<string, Action> = {
 	endHold,
 	extendHold,
 	...ACCESS_ACTIONS,
+	...BLACKLIST_ACTIONS,
 };
 
 export async function runAction(guild: Guild, admin: GuildMember, body: Record<string, any>): Promise<ActionResult> {

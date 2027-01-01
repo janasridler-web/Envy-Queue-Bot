@@ -7,16 +7,18 @@ import {
 	ADMIN_TABLE,
 	ARCHIVED_MEMBER_TABLE,
 	AWAY_TABLE,
+	BLACKLIST_ENTRY_TABLE,
+	BLACKLIST_REPORT_TABLE,
 	BLACKLISTED_TABLE,
 	CALL_DM_OFF_TABLE,
 	HOLD_REQUEST_TABLE,
-	WEBSITE_LOG_TABLE,
 	HOLD_TABLE,
 	MEMBER_TABLE,
 	MISSED_TABLE,
 	PERSON_LOG_TABLE,
 	PRIORITIZED_TABLE,
 	READY_CHECK_TABLE,
+	WEBSITE_LOG_TABLE,
 	WHITELISTED_TABLE,
 } from "../../db/schema.ts";
 import { EveryoneCommand } from "../../types/command.types.ts";
@@ -41,7 +43,7 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 		const confirmed = await inter.promptConfirmOrCancel(
 			"This will permanently remove you from all queues in every server and delete all data " +
 			"Queue Bot stores about you (queue positions, messages, history, and any admin, whitelist, blacklist, or priority entries for you). " +
-			"This cannot be undone."
+			"The guild's blacklist of players isn't changed. This cannot be undone."
 		);
 		if (!confirmed) {
 			await inter.respond("Cancelled. No data was deleted.");
@@ -70,6 +72,10 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 			db.delete(HOLD_REQUEST_TABLE).where(eq(HOLD_REQUEST_TABLE.userId, userId)).run();
 			db.delete(PERSON_LOG_TABLE).where(or(eq(PERSON_LOG_TABLE.userId, userId), eq(PERSON_LOG_TABLE.otherId, userId))).run();
 			db.delete(WEBSITE_LOG_TABLE).where(eq(WEBSITE_LOG_TABLE.userId, userId)).run();
+			// What they reported stays, without who it was from
+			db.select().from(BLACKLIST_REPORT_TABLE).where(eq(BLACKLIST_REPORT_TABLE.reporterId, userId)).all().filter(report => report.messageId)
+				.forEach(({ messageId }) => db.update(BLACKLIST_ENTRY_TABLE).set({ reporterName: "Someone" }).where(eq(BLACKLIST_ENTRY_TABLE.messageId, messageId)).run());
+			db.update(BLACKLIST_REPORT_TABLE).set({ reporterId: null, reporterName: "Someone" }).where(eq(BLACKLIST_REPORT_TABLE.reporterId, userId)).run();
 			db.delete(HOLD_TABLE).where(or(eq(HOLD_TABLE.userId, userId), eq(HOLD_TABLE.coveredUserId, userId))).run();
 			db.delete(ADMIN_TABLE).where(and(eq(ADMIN_TABLE.subjectId, userId), eq(ADMIN_TABLE.isRole, false))).run();
 			db.delete(BLACKLISTED_TABLE).where(and(eq(BLACKLISTED_TABLE.subjectId, userId), eq(BLACKLISTED_TABLE.isRole, false))).run();

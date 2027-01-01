@@ -23,6 +23,7 @@ import { BlacklistUtils } from "./blacklist.utils.ts";
 import { CallNextUtils } from "./call-next.utils.ts";
 import { DisplayUtils } from "./display.utils.ts";
 import { CustomError, NotOnQueueWhitelistError, OnQueueBlacklistError, QueueFullError, QueueLockedError } from "./error.utils.ts";
+import { GuildBlacklistUtils } from "./guild-blacklist.utils.ts";
 import { LoggingUtils } from "./message-utils/logging.utils.ts";
 import { map } from "./misc.utils.ts";
 import { NotificationUtils } from "./notification.utils.ts";
@@ -45,7 +46,9 @@ export namespace MemberUtils {
 		const jsMembers: GuildMember[] = [];
 		for (const user of users) {
 			const jsMember = await store.jsMember(user.id);
-			if (jsMember) jsMembers.push(jsMember);
+			if (!jsMember) continue;
+			await GuildBlacklistUtils.verifyAllowed(store, jsMember);
+			jsMembers.push(jsMember);
 		}
 
 		const inserted = db.transaction(() => {
@@ -93,6 +96,7 @@ export namespace MemberUtils {
 		message?: string,
 		force?: boolean,
 	}) {
+		await GuildBlacklistUtils.verifyAllowed(options.store, options.jsMember);
 		const insertedMember = db.transaction(() => insertMemberInternal(options));
 
 		await modifyMemberRoles(options.store, options.jsMember.id, options.queue.roleInQueueId, "add");

@@ -171,6 +171,18 @@ export const AWAY_SETTINGS: FieldGroup[] = [
 	},
 ];
 
+/** The guild's blacklist of players. Only server administrators can change these. */
+export const BLACKLIST_SETTINGS: FieldGroup[] = [
+	{
+		name: "Blacklist",
+		fields: [
+			{ key: "blacklistRoleId", type: "select", label: "Role that approves reports", hint: "Being a bot admin isn't enough. People with Discord's Administrator permission can always do it", options: roles },
+			{ key: "blacklistReviewChannelId", type: "select", label: "Channel where reports are sent", hint: "Use a private one. The role is pinged there", options: textChannels("None, reports are off") },
+			{ key: "blacklistFormChannelId", type: "select", label: "Channel for the report button", hint: "Everyone can also use /report", options: textChannels("Not posted") },
+		],
+	},
+];
+
 const DEFAULTS: Values = { timestampType: TimestampType.Off, logScope: Scope.All };
 
 function getOptions(field: Field, guild: Guild) {

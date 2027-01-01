@@ -1,0 +1,131 @@
+import { type Guild, type GuildMember, messageLink, PermissionFlagsBits } from "discord.js";
+
+import { Store } from "../db/store.ts";
+import { AccountStatus, ReportStatus } from "../types/db.types.ts";
+import { GuildBlacklistUtils } from "../utils/guild-blacklist.utils.ts";
+import { type Action, ActionError, type Context, getPostableChannel, record, toId, toUserId } from "./context.ts";
+import { BLACKLIST_SETTINGS, describeSettings, parseSettings, readSettings } from "./settings.ts";
+import { Names } from "./state.ts";
+
+/** Everything on the Blacklist page. Every bot admin can see it, but only reviewers can change it. */
+export async function getBlacklist(guild: Guild, viewer: GuildMember) {
+	buildBlacklist(guild, viewer); // starts looking up any new names
+	await Names.settle(1500);
+	return buildBlacklist(guild, viewer);
+}
+
+function buildBlacklist(guild: Guild, viewer: GuildMember) {
+	const store = new Store(guild);
+	const canSetUp = GuildBlacklistUtils.canSetUp(viewer);
+	const entries = GuildBlacklistUtils.getEntries(guild.id);
+	const accounts = GuildBlacklistUtils.getAccounts(guild.id);
+	const link = ({ channelId, messageId }: { channelId: string, messageId: string }) => (messageId ? messageLink(channelId, messageId, guild.id) : null);
+	const name = (userId: string) => userId && Names.get(guild, userId).name;
+	const describeReport = (report: ReturnType<typeof GuildBlacklistUtils.getReports>[number]) => ({
+		id: String(report.id),
+		ign: report.ign,
+		reason: report.reason,
+		proof: report.proof,
+		discord: name(report.userId),
+		reporter: report.reporterName,
+		time: Number(report.time),
+		link: link(report),
+		by: name(report.decidedBy),
+		note: report.note,
+	});
+	return {
+		canReview: GuildBlacklistUtils.canReview(store, viewer),
+		canSetUp,
+		isSetUp: GuildBlacklistUtils.isSetUp(store),
+		fields: canSetUp ? describeSettings(BLACKLIST_SETTINGS, guild) : [],
+		settings: canSetUp ? readSettings(BLACKLIST_SETTINGS, store.dbGuild()) : {},
+		reports: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Waiting).map(describeReport),
+		declined: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Declined).slice(0, 50).map(describeReport),
+		matches: accounts.filter(account => account.status === AccountStatus.Possible).map(account => {
+			const entry = entries.find(({ id }) => id === account.entryId);
+			return { id: String(account.id), name: name(account.userId), tag: Names.get(guild, account.userId).tag, ign: entry.ign, reason: entry.reason };
+		}),
+		entries: entries.map(entry => ({
+			id: String(entry.id),
+			ign: entry.ign,
+			reason: entry.reason,
+			proof: entry.proof,
+			reporter: entry.reporterName,
+			by: name(entry.addedBy),
+			time: Number(entry.time),
+			link: link(entry),
+			accounts: accounts.filter(account => account.entryId === entry.id && account.status === AccountStatus.Same)
+				.map(account => ({ id: String(account.id), name: name(account.userId) })),
+		})),
+	};
+}
+
+const review = (action: Action): Action => context => {
+	GuildBlacklistUtils.verifyCanReview(context.store, context.admin);
+	return action(context);
+};
+
+const readPlayer = ({ body }: Context) => ({
+	ign: body.ign,
+	reason: body.reason,
+	proof: body.proof,
+	userIds: body.userId ? [toUserId(body.userId)] : [],
+});
+
+// The change log entries are added by GuildBlacklistUtils, so that changes made in Discord are there too
+export const BLACKLIST_ACTIONS: Record<string, Action> = {
+	approveReport: review(async ({ store, admin, body }) => {
+		const report = await GuildBlacklistUtils.approve(store, admin, toId(body.id));
+		return { message: `${report.ign} is on the blacklist now` };
+	}),
+	declineReport: review(async ({ store, admin, body }) => {
+		const report = await GuildBlacklistUtils.decline(store, admin, toId(body.id), body.note);
+		return { message: `Declined the report about ${report.ign}` };
+	}),
+	addPlayer: review(async context => {
+		const entry = await GuildBlacklistUtils.add(context.store, context.admin, readPlayer(context));
+		return { message: `${entry.ign} is on the blacklist now` };
+	}),
+	savePlayer: review(async context => {
+		const entry = await GuildBlacklistUtils.edit(context.store, context.admin, toId(context.body.id), readPlayer(context));
+		return { message: `Saved ${entry.ign}` };
+	}),
+	removePlayer: review(async ({ store, admin, body }) => {
+		const entry = await GuildBlacklistUtils.remove(store, admin, toId(body.id));
+		return { message: `${entry.ign} is off the blacklist` };
+	}),
+	removePlayerAccount: review(async ({ store, admin, body }) => {
+		const entry = GuildBlacklistUtils.removeAccount(store, admin, toId(body.id));
+		return { message: `Removed the account from ${entry.ign}` };
+	}),
+	answerMatch: review(async ({ store, admin, body }) => {
+		const { entry, name } = await GuildBlacklistUtils.answerMatch(store, admin, toId(body.id), body.isSame === true);
+		return { message: body.isSame === true ? `${name} can't use the queues` : `${name} isn't ${entry.ign}, so they can use the queues` };
+	}),
+	saveBlacklistSettings: async context => {
+		const { guild, store, admin, body } = context;
+		if (!GuildBlacklistUtils.canSetUp(admin)) throw new ActionError("Only people with Discord's Administrator permission can change this.");
+		const changed = parseSettings(BLACKLIST_SETTINGS, store.dbGuild(), body.values, guild);
+		if (!Object.keys(changed).length) return { message: "Nothing was changed" };
+		const after = { ...store.dbGuild(), ...changed };
+		if (!after.blacklistRoleId !== !after.blacklistReviewChannelId) throw new ActionError("Choose both the role and the channel for reports.");
+		if (after.blacklistFormChannelId && !after.blacklistRoleId) throw new ActionError("Choose who reviews reports before posting the report button.");
+		const needed = [PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles];
+		const reviewChannel = changed.blacklistReviewChannelId && await getPostableChannel(context, changed.blacklistReviewChannelId, needed);
+		const formChannel = changed.blacklistFormChannelId ? await getPostableChannel(context, changed.blacklistFormChannelId, needed) : changed.blacklistFormChannelId;
+		await GuildBlacklistUtils.setUp(store, { roleId: changed.blacklistRoleId, reviewChannelId: changed.blacklistReviewChannelId, formChannel });
+		record(context, "changed the blacklist settings");
+		const isPublic = reviewChannel && reviewChannel.permissionsFor(guild.id)?.has(PermissionFlagsBits.ViewChannel);
+		return { message: `Saved${isPublic ? `. Everyone can see #${reviewChannel.name}, so make it private or everyone can read the reports` : " the blacklist settings"}` };
+	},
+	postReportForm: async context => {
+		const { store, admin } = context;
+		if (!GuildBlacklistUtils.canSetUp(admin)) throw new ActionError("Only people with Discord's Administrator permission can change this.");
+		const { blacklistFormChannelId } = store.dbGuild();
+		if (!blacklistFormChannelId) throw new ActionError("Choose a channel and save it first.");
+		const formChannel = await getPostableChannel(context, blacklistFormChannelId, [PermissionFlagsBits.EmbedLinks]);
+		await GuildBlacklistUtils.setUp(store, { formChannel });
+		record(context, `posted the report button in #${formChannel.name}`);
+		return { message: `Posted the report button in #${formChannel.name}` };
+	},
+};

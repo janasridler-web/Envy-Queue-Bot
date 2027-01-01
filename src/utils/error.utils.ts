@@ -95,6 +95,16 @@ export class OnQueueBlacklistError extends AbstractError {
 	message = "Failed to join queue because you are on the queue blacklist";
 }
 
+/** `name` is set when someone else is adding them. */
+export class OnGuildBlacklistError extends AbstractError {
+	constructor(name?: string) {
+		super();
+		this.message = name
+			? `${name} is on the guild blacklist, or has the same name as someone who is`
+			: "You can't use the queues right now. Ask a guild leader about it";
+	}
+}
+
 export class QueueAlreadyExistsError extends AbstractError {
 	message = "Queue already exists";
 }

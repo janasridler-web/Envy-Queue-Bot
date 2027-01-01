@@ -1,12 +1,16 @@
 import type { InteractionReplyOptions } from "discord.js";
 
 import { BUTTONS } from "../buttons/buttons.loader.ts";
+import { CallNextButton } from "../buttons/buttons/call-next.button.ts";
+import { HoldButton } from "../buttons/buttons/hold.button.ts";
+import { HoldRequestButton } from "../buttons/buttons/hold-request.button.ts";
 import { incrementGuildStat } from "../db/db-scheduled-tasks.ts";
 import type { Handler } from "../types/handler.types.ts";
 import type { BaseInteraction, ButtonInteraction } from "../types/interaction.types.ts";
 import { AdminUtils } from "../utils/admin.utils.ts";
 import { AwayUtils } from "../utils/away.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
+import { GuildBlacklistUtils } from "../utils/guild-blacklist.utils.ts";
 import { HoldUtils } from "../utils/hold.utils.ts";
 import { InteractionUtils } from "../utils/interaction.utils.ts";
 import { ReadyCheckUtils } from "../utils/ready-check.utils.ts";
@@ -29,6 +33,11 @@ export class ButtonHandler implements Handler {
 
 			if (button.adminOnly) {
 				AdminUtils.verifyIsAdmin(this.inter.store, this.inter.member);
+			}
+
+			// Joining checks this by itself
+			if ([CallNextButton.ID, HoldButton.ID, HoldRequestButton.ID].includes(this.inter.customId)) {
+				await GuildBlacklistUtils.verifyAllowed(this.inter.store, this.inter.member);
 			}
 
 			incrementGuildStat(this.inter.guildId, "buttonsReceived");
@@ -57,6 +66,7 @@ export class ButtonHandler implements Handler {
 				await HoldUtils.handleEnd(this.inter);
 				break;
 			case HoldUtils.ANSWER_ID:
+				await GuildBlacklistUtils.verifyAllowed(this.inter.store, this.inter.member);
 				await HoldUtils.answerRequest(this.inter, BigInt(id));
 				break;
 			case HoldUtils.CANCEL_REQUEST_ID:
@@ -86,7 +96,8 @@ export class ButtonHandler implements Handler {
 				await AwayUtils.changeDay(this.inter, id);
 				return;
 			default:
-				return; // e.g. confirm and cancel, which are handled where they're sent
+				await GuildBlacklistUtils.handleButton(this.inter);
+				return; // the rest, e.g. confirm and cancel, which are handled where they're sent
 		}
 		ReadyCheckUtils.markActive(this.inter.store, this.inter.user.id);
 	}

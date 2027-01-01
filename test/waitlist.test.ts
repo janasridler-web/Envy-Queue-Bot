@@ -969,6 +969,9 @@ test("website: statistics count joins and how calls end", async () => {
 	assert.deepEqual([stats.queues[1].joined, stats.hours.reduce((sum: number, [, count]: any) => sum + count, 0)], [0, 3]);
 	assert.ok(Math.abs(stats.hours[0][0] * 3_600_000 - stats.since) < 3_600_000);
 
+	// The wait counts for the hour they joined, not the hour they left
+	assert.deepEqual(stats.waits, [[stats.hours[0][0], 60, 1]]);
+
 	// Putting someone back isn't a new person joining, and a cancelled call isn't an answer
 	await siteAct(session, { type: "putBack", acceptedId: (await getState(session)).queues[0].onTheWay[0].id });
 	const { next } = (await getState(session)).queues[0];

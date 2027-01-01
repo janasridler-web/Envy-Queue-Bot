@@ -110,10 +110,9 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .numbers thead th { color: var(--muted); font-size: 15px; font-weight: 500; }
 .numbers tbody tr { border-top: 1px solid var(--line); }
 .numbers tbody th { font-weight: 600; }
-.heat-key { margin-top: 10px; display: flex; align-items: center; gap: 4px; }
-.heat-key i { width: 24px; height: 14px; border-radius: 4px; }
-.heat-key :first-child { margin-right: 4px; }
-.heat-key :last-child { margin-left: 4px; }
+.card .heat-key { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.card .heat-key li { padding: 0; border: 0; flex-direction: row; align-items: center; gap: 6px; }
+.heat-key i { flex: none; width: 24px; height: 14px; border-radius: 4px; }
 .heat { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: separate; border-spacing: 2px; }
 .heat th { color: var(--muted); font-size: 13px; font-weight: 500; }
 .heat tbody th { text-align: left; }

@@ -48,6 +48,7 @@ function buildStatistics(guild: Guild, sentDays: string) {
 				waited: Number(find(QueueEvent.Accepted)?.waitMinutes ?? 0),
 			};
 		}),
+		waits: StatisticsUtils.getWaitsByHour(guild.id, BigInt(days)).map(({ hour, waitMinutes, total }) => [Number(hour), Number(waitMinutes), Number(total)]),
 		hours: StatisticsUtils.countJoinsByHour(guild.id, BigInt(days)).map(({ hour, total }) => [Number(hour), Number(total)]),
 	};
 }

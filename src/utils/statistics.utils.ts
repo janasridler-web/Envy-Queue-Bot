@@ -60,6 +60,19 @@ export namespace StatisticsUtils {
 			.groupBy(sql`1`).all();
 	}
 
+	/** How long people waited before going to a party, by the hour they joined the queue. Hours are counted from 1970. */
+	export function getWaitsByHour(guildId: Snowflake, days: bigint) {
+		const hour = sql<bigint>`(${QUEUE_EVENT_TABLE.time} - ${QUEUE_EVENT_TABLE.waitMinutes} * ${MINUTE_MS}) / ${HOUR_MS}`;
+		return db.select({ hour, waitMinutes: sql<bigint>`TOTAL(${QUEUE_EVENT_TABLE.waitMinutes})`, total: count() })
+			.from(QUEUE_EVENT_TABLE)
+			.where(and(
+				eq(QUEUE_EVENT_TABLE.guildId, guildId),
+				eq(QUEUE_EVENT_TABLE.type, QueueEvent.Accepted),
+				gt(QUEUE_EVENT_TABLE.time, BigInt(Date.now()) - days * DAY_MS)
+			))
+			.groupBy(sql`1`).all();
+	}
+
 	export function getFirstEventTime(guildId: Snowflake) {
 		return db.select({ time: min(QUEUE_EVENT_TABLE.time) }).from(QUEUE_EVENT_TABLE).where(eq(QUEUE_EVENT_TABLE.guildId, guildId)).get().time;
 	}

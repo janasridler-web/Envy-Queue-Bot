@@ -77,7 +77,7 @@ DISCORD_CLIENT_SECRET=your client secret
 - **Absences** shows who's away on a calendar, and has the setting for the form's channel. People still change their own absences in Discord with `/away list`.
 - **Change log** can be filtered by kind of change, admin, period, person and queue. It goes back 90 days.
 - **Access** can give a role or person priority all the time, or only between certain times. The second one is saved as two schedules, so it also shows up in `/schedule get`. It also has schedules, and the same lists as `/prioritize`, `/blacklist`, `/whitelist`, `/admins` and `/schedule`.
-- **Statistics** counts joins, calls and waiting times for each queue. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days. It also has the lists from `/afk statistics`.
+- **Statistics** counts joins, calls and waiting times for each queue, and for each hour of the week. It starts counting when this version is installed, doesn't store who it was, and keeps 90 days. It also has the lists from `/afk statistics`.
 
 ## Commands for admins
 

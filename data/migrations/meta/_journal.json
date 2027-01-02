@@ -141,6 +141,13 @@
       "when": 1798859852623,
       "tag": "0019_applications",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1798863475917,
+      "tag": "0020_removed_players",
+      "breakpoints": true
     }
   ]
 }

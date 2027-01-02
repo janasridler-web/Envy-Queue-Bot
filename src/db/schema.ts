@@ -549,6 +549,26 @@ export type DbBlacklistAccount = typeof BLACKLIST_ACCOUNT_TABLE.$inferSelect;
 
 
 // Which name in the game people gave when they applied to join the server. The other answers aren't saved.
+/** Players who were taken off the blacklist. They can use the queues, but the reviewers hear about it if they apply to join again. */
+export const BLACKLIST_REMOVED_TABLE = sqliteTable("blacklist_removed", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	ign: text("ign").notNull(),
+	ignKey: text("ign_key").notNull(),
+	reason: text("reason").notNull(),
+	categories: text("categories", { mode: "json" }).$type<BlacklistCategory[]>().notNull().default([]),
+	userIds: text("user_ids", { mode: "json" }).$type<Snowflake[]>().notNull().default([]), // their Discord accounts
+	removedBy: text("removed_by").$type<Snowflake>().notNull(),
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.ignKey),
+}));
+
+export type DbBlacklistRemoved = typeof BLACKLIST_REMOVED_TABLE.$inferSelect;
+
+
 export const APPLICATION_TABLE = sqliteTable("application", ({
 	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
 

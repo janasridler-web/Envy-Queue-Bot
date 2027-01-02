@@ -803,6 +803,8 @@ function blacklistPage() {
 			approve: openApprove,
 			decline: openDecline,
 			deleteDeclined: openDeleteDeclined,
+			undo: id => act({ type: "undoMatch", id }),
+			forget: player => act({ type: "forgetPlayer", id: player.id }),
 			answer: (match, isSame) => act({ type: "answerMatch", id: match.id, isSame }),
 		})
 	);
@@ -852,7 +854,7 @@ function openRemovePlayer(entry) {
 	openDialog({
 		title: `Take ${entry.ign} off the blacklist?`,
 		submitLabel: "Remove",
-		content: h("p", {}, "They'll be able to use the queues again."),
+		content: h("p", {}, "They'll be able to use the queues again. I'll remember them under Taken off, and tell the reviewers if they apply to join the server again."),
 		onsubmit: showError => act({ type: "removePlayer", id: entry.id }, showError),
 	});
 }

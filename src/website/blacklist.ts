@@ -72,7 +72,18 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 			firstCategories: GuildBlacklistUtils.getSource(entry)?.categories ?? [],
 			history: GuildBlacklistUtils.getHistory(entry).map(report => ({ ...describeReport(report), categories: report.categories })),
 			accounts: accounts.filter(account => account.entryId === entry.id && account.status === AccountStatus.Same)
-				.map(account => ({ id: String(account.id), name: name(account.userId) })),
+				.map(account => ({ id: String(account.id), name: getName(account.userId) })),
+			others: accounts.filter(account => account.entryId === entry.id && account.status === AccountStatus.Different)
+				.map(account => ({ id: String(account.id), name: getName(account.userId) })),
+		})),
+		removed: GuildBlacklistUtils.getRemoved(guild.id).map(player => ({
+			id: String(player.id),
+			ign: player.ign,
+			reason: player.reason,
+			categories: player.categories,
+			discord: player.userIds.map(getName),
+			by: name(player.removedBy),
+			time: Number(player.time),
 		})),
 	};
 }
@@ -152,6 +163,14 @@ export const BLACKLIST_ACTIONS: Record<string, Action> = {
 	answerMatch: review(async ({ store, admin, body }) => {
 		const { entry, name, isApplying } = await GuildBlacklistUtils.answerMatch(store, admin, toId(body.id), body.isSame === true);
 		return { message: body.isSame === true ? `${name} can't use the queues${isApplying ? ". Reject their application in Discord if you don't want them to join" : ""}` : `${name} isn't ${entry.ign}, so they can use the queues` };
+	}),
+	undoMatch: review(async ({ store, admin, body }) => {
+		const { name } = await GuildBlacklistUtils.undoAnswer(store, admin, toId(body.id));
+		return { message: `Undone. ${name} is back in To review` };
+	}),
+	forgetPlayer: review(async ({ store, admin, body }) => {
+		const removed = GuildBlacklistUtils.forget(store, admin, toId(body.id));
+		return { message: `Forgot ${removed.ign}` };
 	}),
 	saveBlacklistSettings: async context => {
 		const { guild, store, admin, body } = context;

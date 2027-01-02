@@ -94,6 +94,15 @@ export function createBlacklistView(redraw) {
 			detail: () => reportDetail(report, names, actions, true),
 		})) : [];
 
+		const removed = actions ? data.removed.map(player => ({
+			key: `removed-${player.id}`,
+			title: player.ign,
+			side: dayOf(player.time),
+			line: names(player.categories).join(", "),
+			isFound: matches([player.ign, player.reason, ...player.discord, ...names(player.categories)]),
+			detail: () => removedDetail(player, names, actions),
+		})) : [];
+
 		const linked = getLinkedPlayer();
 		if (linked) {
 			forgetLinkedPlayer();
@@ -103,7 +112,7 @@ export function createBlacklistView(redraw) {
 		}
 		// Only chosen once, so the page doesn't change by itself when a report comes in
 		tab ??= reviews.length && actions.canReview ? "reviews" : "players";
-		const tabs = { reviews: ["To review", reviews, "Nothing to review."], players: ["Players", players, "Nobody is on the blacklist."], declined: ["Declined", declined, "No declined reports in the last 90 days."] };
+		const tabs = { reviews: ["To review", reviews, "Nothing to review."], players: ["Players", players, "Nobody is on the blacklist."], declined: ["Declined", declined, "No declined reports in the last 90 days."], removed: ["Taken off", removed, "Nobody has been taken off the blacklist."] };
 		const [, all, empty] = tabs[tab];
 		const rows = all.filter(row => row.isFound);
 		const picked = rows.find(({ key }) => key === chosen);
@@ -180,6 +189,8 @@ function playerDetail(entry, names, actions) {
 			["Guild", entry.guild ?? "Not known"],
 			["Categories", entry.categories.length ? chips(names(entry.categories)) : "None yet"],
 			["Discord", entry.accounts?.map(({ name }) => name).join(", ")],
+			["Not them", entry.others?.length > 0 && h("span", { class: "bl-others" }, entry.others.map(({ id, name }) => h("span", {}, name, " ",
+				actions.canReview && button("Undo", () => actions.undo(id), { class: "link", "aria-label": `Undo: ${name} isn't ${entry.ign}`, "data-key": `undo-${id}` }))))],
 			[entry.reporter ? "Approved by" : "Added by", entry.by],
 		],
 		h("h3", {}, reports.length ? `What they did (${reports.length + 1})` : "What they did"),
@@ -212,6 +223,22 @@ function reportDetail(report, names, actions, isDeclined) {
 			h("h3", {}, `Other reports about them (${report.others.length})`),
 			h("ul", { class: "bl-reports" }, report.others.map(other => reportItem(other, [STATUS[other.status], names(other.categories).join(", "), other.note].filter(Boolean).join(": ")))),
 		]
+	);
+}
+
+/** They can use the queues, but are remembered in case they apply to join again. */
+function removedDetail(player, names, actions) {
+	return detail(
+		player.ign,
+		actions.canReview && [button("Forget", () => actions.forget(player), { "data-key": "bl-forget" })],
+		[
+			["Categories", chips(names(player.categories))],
+			["Discord", player.discord.join(", ")],
+			["Taken off by", `${player.by}, ${dayOf(player.time)}`],
+		],
+		h("p", {}, "They can use the queues. If they apply to join the server again, I'll mention it in the review channel."),
+		h("h3", {}, "Why they were on the blacklist"),
+		h("p", { class: "reason" }, withLinks(player.reason))
 	);
 }
 

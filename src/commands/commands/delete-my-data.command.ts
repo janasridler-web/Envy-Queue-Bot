@@ -9,6 +9,7 @@ import {
 	AWAY_TABLE,
 	APPLICATION_TABLE,
 	BLACKLIST_ENTRY_TABLE,
+	BLACKLIST_REMOVED_TABLE,
 	BLACKLIST_REPORT_TABLE,
 	BLACKLISTED_TABLE,
 	CALL_DM_OFF_TABLE,
@@ -79,6 +80,9 @@ export class DeleteMyDataCommand extends EveryoneCommand {
 			db.update(BLACKLIST_REPORT_TABLE).set({ reporterId: null, reporterName: "Someone" }).where(eq(BLACKLIST_REPORT_TABLE.reporterId, userId)).run();
 			db.select().from(BLACKLIST_REPORT_TABLE).all().filter(report => report.witnesses.includes(userId))
 				.forEach(({ id, witnesses }) => db.update(BLACKLIST_REPORT_TABLE).set({ witnesses: witnesses.filter(witness => witness !== userId) }).where(eq(BLACKLIST_REPORT_TABLE.id, id)).run());
+			// Players who are still on the blacklist stay linked to their account
+			db.select().from(BLACKLIST_REMOVED_TABLE).all().filter(removed => removed.userIds.includes(userId))
+				.forEach(({ id, userIds }) => db.update(BLACKLIST_REMOVED_TABLE).set({ userIds: userIds.filter(other => other !== userId) }).where(eq(BLACKLIST_REMOVED_TABLE.id, id)).run());
 			// Without the row, it would be read from Discord again
 			db.update(APPLICATION_TABLE).set({ answer: null, username: null }).where(eq(APPLICATION_TABLE.userId, userId)).run();
 			db.delete(HOLD_TABLE).where(or(eq(HOLD_TABLE.userId, userId), eq(HOLD_TABLE.coveredUserId, userId))).run();

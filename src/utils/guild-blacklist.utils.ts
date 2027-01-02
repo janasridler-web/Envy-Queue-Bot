@@ -11,6 +11,8 @@ import {
 	roleMention,
 	type Snowflake,
 	userMention,
+	UserSelectMenuBuilder,
+	type UserSelectMenuInteraction,
 } from "discord.js";
 import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import { truncate } from "lodash-es";
@@ -40,6 +42,7 @@ import { WebsiteLogUtils } from "./website-log.utils.ts";
 const MAX_WAITING_REPORTS = 5; // per person
 const KEEP_DECIDED_MS = 90n * 24n * 60n * 60_000n;
 const PAGE_LENGTH = 10;
+const MAX_WITNESSES = 10;
 
 export interface PlayerDetails {
 	ign: string;
@@ -64,6 +67,7 @@ export namespace GuildBlacklistUtils {
 	export const REMOVE_ID = "blacklist-remove";
 	export const REMOVE_SURE_ID = "blacklist-remove-sure";
 	export const PAGE_ID = "blacklist-page";
+	export const WITNESSES_ID = "blacklist-witnesses";
 
 	export const MAX_REASON = 1500;
 	export const MAX_GUILD = 30;
@@ -106,6 +110,12 @@ export namespace GuildBlacklistUtils {
 
 	export function canView(store: Store, member: GuildMember) {
 		return canReview(store, member) || AdminUtils.isAdmin(store, member);
+	}
+
+	/** The website's page for members. It's off for them until there's a role. */
+	export function canSeePage(store: Store, member: GuildMember) {
+		const { blacklistViewRoleId } = store.dbGuild();
+		return canView(store, member) || Boolean(blacklistViewRoleId && member.roles.cache.has(blacklistViewRoleId));
 	}
 
 	export function isSetUp(store: Store) {
@@ -413,6 +423,11 @@ export namespace GuildBlacklistUtils {
 			.orderBy(asc(BLACKLIST_REPORT_TABLE.id)).all().filter(({ id }) => id !== entry.reportId);
 	}
 
+	/** The report a player was first added for, if there was one. */
+	export function getSource(entry: DbBlacklistEntry) {
+		return entry.reportId && getReport(entry.guildId, entry.reportId);
+	}
+
 	/** Every other report about the same name, newest first. */
 	export function getOtherReports(report: DbBlacklistReport) {
 		return db.select().from(BLACKLIST_REPORT_TABLE)
@@ -501,8 +516,34 @@ export namespace GuildBlacklistUtils {
 			|| (files.length > 0 && await postReport(store, report, { note: " I couldn't add their screenshots, so ask them for those." }));
 		await refreshWaiting(store, report.ignKey, report.id);
 		PersonLogUtils.add(inter.guildId, inter.user.id, "Reported a player for the blacklist");
-		if (!isPosted) return `Your report about ${bold(escapeMarkdown(ign))} was saved, but I couldn't post it in the admins' channel. Please tell an admin, so they know to look at it on the website.`;
-		return `Thanks. Your report about ${bold(escapeMarkdown(ign))} was sent. Only the admins can see it, and I'll try to DM you when they've decided.`;
+		if (!isPosted) return { report, answer: `Your report about ${bold(escapeMarkdown(ign))} was saved, but I couldn't post it in the admins' channel. Please tell an admin, so they know to look at it on the website.` };
+		return { report, answer: `Thanks. Your report about ${bold(escapeMarkdown(ign))} was sent. Only the admins can see that it was you. I'll try to DM you when they've decided.` };
+	}
+
+	// The form has no room for this, because Discord only allows 5 fields
+	function getWitnessRow(report: DbBlacklistReport) {
+		const select = new UserSelectMenuBuilder().setCustomId(`${WITNESSES_ID}:${report.id}`).setPlaceholder("Did anyone else see it? Add them here").setMinValues(0).setMaxValues(MAX_WITNESSES);
+		if (report.witnesses.length) select.setDefaultUsers(report.witnesses);
+		return new ActionRowBuilder<UserSelectMenuBuilder>().addComponents(select);
+	}
+
+	/** The person who sent the report says who else saw it. Choosing again replaces the ones from before. */
+	export async function handleWitnesses(inter: UserSelectMenuInteraction, store: Store) {
+		const report = getReport(inter.guildId, BigInt(inter.customId.split(":")[1]));
+		if (report?.status !== ReportStatus.Waiting || report.reporterId !== inter.user.id) {
+			await inter.update({ content: "This report has already been looked at, so it can't be changed.", components: [] });
+			return;
+		}
+		const witnesses = inter.values.filter(id => id !== report.reporterId && id !== report.userId && !inter.users.get(id)?.bot);
+		const after = db.update(BLACKLIST_REPORT_TABLE).set({ witnesses }).where(eq(BLACKLIST_REPORT_TABLE.id, report.id)).returning().get();
+		await inter.update({
+			content: witnesses.length
+				? `Your report about ${bold(escapeMarkdown(report.ign))} says ${witnesses.map(id => userMention(id)).join(", ")} saw it too. They aren't told, but the admins may ask them about it.`
+				: `Your report about ${bold(escapeMarkdown(report.ign))} doesn't have any witnesses.`,
+			components: [getWitnessRow(after)],
+			allowedMentions: { parse: [] },
+		});
+		await editMessage(store, after, getReportView(after));
 	}
 
 	// ====================================================================
@@ -526,9 +567,10 @@ export namespace GuildBlacklistUtils {
 		const { store, member } = inter;
 		const userIds = values.userId ? [values.userId] : [];
 		let answer: string;
+		let report: DbBlacklistReport;
 		try {
 			if (values.target === "report") {
-				answer = await submitReport(inter, values);
+				({ answer, report } = await submitReport(inter, values));
 			}
 			else {
 				verifyCanReview(store, member);
@@ -549,7 +591,7 @@ export namespace GuildBlacklistUtils {
 			return;
 		}
 		drafts.delete(draftKey(inter));
-		await inter.respond({ content: answer, allowedMentions: { parse: [] } });
+		await inter.respond({ content: answer, components: report ? [getWitnessRow(report)] : [], allowedMentions: { parse: [] } });
 	}
 
 	export async function submitApproval(inter: ModalInteraction, reportId: bigint, categories: string[]) {
@@ -627,17 +669,18 @@ export namespace GuildBlacklistUtils {
 	}
 
 	/** Saves who reviews reports and where, and posts the report button. Only what's given is changed. */
-	export async function setUp(store: Store, changes: { roleId?: Snowflake, reviewChannelId?: Snowflake, formChannel?: GuildTextBasedChannel | null }) {
-		const { roleId, reviewChannelId, formChannel } = changes;
+	export async function setUp(store: Store, changes: { roleId?: Snowflake, viewRoleId?: Snowflake, reviewChannelId?: Snowflake, formChannel?: GuildTextBasedChannel | null }) {
+		const { roleId, viewRoleId, reviewChannelId, formChannel } = changes;
 		const before = store.dbGuild();
 		const message = await formChannel?.send({
 			embeds: [new EmbedBuilder()
 				.setTitle("Report a player")
-				.setDescription("Did someone scam, steal or cause trouble? Tell us their name in the game and what happened. Only the admins can see your report, and they decide if the player goes on the blacklist.")],
+				.setDescription("Did someone scam, steal or cause trouble? Tell us their name in the game and what happened. The admins decide if the player goes on the blacklist. If they do, members may be able to read what you wrote, but only the admins see that it was you.")],
 			components: [row(button(REPORT_ID, "Report a player", ButtonStyle.Danger))],
 		});
 		db.update(GUILD_TABLE).set({
 			...(roleId === undefined ? {} : { blacklistRoleId: roleId }),
+			...(viewRoleId === undefined ? {} : { blacklistViewRoleId: viewRoleId }),
 			...(reviewChannelId === undefined ? {} : { blacklistReviewChannelId: reviewChannelId }),
 			...(formChannel === undefined ? {} : { blacklistFormChannelId: formChannel?.id ?? null, blacklistFormMessageId: message?.id ?? null }),
 			guildId: store.guild.id,
@@ -692,6 +735,7 @@ export namespace GuildBlacklistUtils {
 				{ name: "Guild", value: escapeMarkdown(report.guildName ?? "Not given"), inline: true },
 				...(report.userId ? [{ name: "Their Discord", value: userMention(report.userId), inline: true }] : []),
 				{ name: "Reported by", value: report.reporterId ? `${userMention(report.reporterId)} (${escapeMarkdown(report.reporterName)})` : escapeMarkdown(report.reporterName), inline: true },
+				...(report.witnesses.length ? [{ name: "Seen by", value: report.witnesses.map(id => userMention(id)).join(" ") }] : []),
 				...(others.length ? [{ name: `Other reports about them (${others.length})`, value: listReports(others) }] : [])
 			);
 		if (report.status !== ReportStatus.Waiting) {

@@ -165,7 +165,7 @@ const getLog = async (session: string, filters = ""): Promise<any[]> => (await g
 test.beforeEach(async () => {
 	for (const table of [schema.ACTIVE_CALL_TABLE, schema.ACCEPTED_CALL_TABLE, schema.READY_CHECK_TABLE, schema.HOLD_TABLE, schema.HOLD_REQUEST_TABLE, schema.MEMBER_TABLE, schema.ARCHIVED_MEMBER_TABLE, schema.DISPLAY_TABLE, schema.MISSED_TABLE, schema.SCHEDULE_TABLE, schema.PRIORITIZED_TABLE, schema.AWAY_TABLE, schema.CALL_DM_OFF_TABLE, schema.WEBSITE_LOG_TABLE, schema.QUEUE_EVENT_TABLE, schema.PERSON_LOG_TABLE, schema.BLACKLISTED_TABLE, schema.WHITELISTED_TABLE, schema.ADMIN_TABLE, schema.BLACKLIST_ACCOUNT_TABLE, schema.BLACKLIST_ENTRY_TABLE, schema.BLACKLIST_REPORT_TABLE]) db.delete(table).run();
 	db.update(schema.QUEUE_TABLE).set({ readyCheckMinutes: null, readyCheckAttempts: 1n, longQueueSize: null, longQueueWaitMinutes: null, longQueueNote: null, holdRoleId: null }).run();
-	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null, blacklistRoleId: null, blacklistReviewChannelId: null, blacklistFormChannelId: null, blacklistFormMessageId: null }).run();
+	db.update(schema.GUILD_TABLE).set({ maxHolds: 0n, holdIntervalMinutes: 1440n, holdMinutes: 30n, readyCheckChannelId: null, awayChannelId: null, awayMessageId: null, logChannelId: null, logScope: null, blacklistRoleId: null, blacklistReviewChannelId: null, blacklistFormChannelId: null, blacklistFormMessageId: null, blacklistViewRoleId: null }).run();
 	main.msgs.clear(); checks.msgs.clear(); log.msgs.clear(); state.cannotSeeChecks.clear(); dms.clear(); privates.length = 0; state.dmsBlocked = false; state.privateFails = false; state.roles.clear(); state.cannotPing = false; state.gone.clear();
 	await redraw();
 	await DisplayUtils.insertDisplays(new Store(guild), new Store(guild).dbQueues(), "51");
@@ -1017,17 +1017,17 @@ test("website: members with the chosen role see the queue times page, and nothin
 	assert.equal((await logIn("1")).location, "/");
 	assert.equal(await status(session, "/times"), 200);
 
-	const times = await getPage(session, "times?days=7");
-	assert.deepEqual(Object.keys(times).sort(), ["days", "hours", "isAdmin", "queue", "queues", "server", "since", "waits"]);
+	const times = await getPage(session, "members/times?days=7");
+	assert.deepEqual(Object.keys(times).sort(), ["days", "hours", "isAdmin", "pages", "queue", "queues", "server", "since", "waits"]);
 	assert.ok(!/Name1\d/.test(JSON.stringify(times)), "no names");
 	assert.equal(times.isAdmin, false);
-	assert.equal((await getPage(admin, "times")).isAdmin, true);
+	assert.equal((await getPage(admin, "members/times")).isAdmin, true);
 	const total = (rows: any[]) => rows.reduce((sum, row) => sum + row.at(-1), 0);
 	assert.deepEqual([total(times.hours), total(times.waits)], [2, 1]);
 
 	// One queue at a time, on both pages
 	const [first, second] = times.queues.map((queue: any) => queue.id);
-	for (const [who, page] of [[session, "times"], [admin, "statistics"]]) {
+	for (const [who, page] of [[session, "members/times"], [admin, "statistics"]]) {
 		const one = await getPage(who, `${page}?days=7&queue=${first}`), other = await getPage(who, `${page}?days=7&queue=${second}`), unknown = await getPage(who, `${page}?days=7&queue=999`);
 		assert.deepEqual([one, other, unknown].map(result => [result.queue, total(result.hours), total(result.waits)]), [[first, 2, 1], [second, 0, 0], [null, 2, 1]]);
 	}
@@ -1037,18 +1037,18 @@ test("website: members with the chosen role see the queue times page, and nothin
 	assert.equal((await siteAct(session, { type: "addQueue", name: "Nope" })).status, 401);
 	assert.equal((await fetch(`${SITE}/api/server`, { method: "POST", headers: { cookie: session, origin: SITE }, body: JSON.stringify({ id: guild.id }) })).status, 403);
 	assert.equal(new Store(guild).dbQueues().size, 2);
-	assert.equal(await status(session, "/api/times"), 200);
-	assert.equal(await status(null, "/api/times"), 401);
+	assert.equal(await status(session, "/api/members/times"), 200);
+	assert.equal(await status(null, "/api/members/times"), 401);
 
 	// Losing the role, or the admin choosing None, ends it
 	member("12").roles.cache.clear();
 	await minutes(1);
-	assert.equal(await status(session, "/api/times"), 401);
+	assert.equal(await status(session, "/api/members/times"), 401);
 	member("12").roles.cache.set(VIP, {});
-	assert.equal(await status(session, "/api/times"), 401, "logged out for good");
+	assert.equal(await status(session, "/api/members/times"), 401, "logged out for good");
 	const again = await logIn("12");
 	await setRole("");
-	assert.equal(await status(again.session, "/api/times"), 401);
+	assert.equal(await status(again.session, "/api/members/times"), 401);
 	member("12").roles.cache.clear();
 });
 
@@ -1490,6 +1490,51 @@ test("blacklist: admins can look, members can't", async () => {
 	assert.match(allText(await press(QUEUE_ADMIN, "blacklist-page:1")), /Player29/);
 	assert.equal((await slash(QUEUE_ADMIN, "guild-blacklist", "find", { name: "Player10" })).out[0].components.length, 0);
 	assert.match((await slash(QUEUE_ADMIN, "guild-blacklist", "find", { name: "player1" })).text(), /look like it/);
+});
+
+test("blacklist: saying who else saw it", async () => {
+	await setUpBlacklist();
+	const form = await playerForm("10", "Scammer", { user: "13" }), select = form.out.at(-1).components[0].components[0];
+	assert.match(select.custom_id, /^blacklist-witnesses:/);
+	const choose = (u: string, ids: string[]) => handle(interaction(u, "isUserSelectMenu", { customId: select.custom_id, values: ids, users: new Map(ids.map(id => [id, { ...member(id).user, bot: id === "15" }])) }));
+	assert.match(allText(await choose("10", ["10", "11", "12", "13", "15"])), /<@11>, <@12> saw it too/);
+	assert.match(JSON.stringify(find(log, "blacklist-approve").embeds), /Seen by.*<@11> <@12>/); assert.deepEqual([dm("11").msgs.size, dm("12").msgs.size], [0, 0]);
+	assert.match(allText(await choose("11", ["14"])), /can't be changed/, "someone else's report");
+	await choose("10", ["12"]); await approve(REVIEWER, find(log, "blacklist-approve").customId);
+	assert.match(JSON.stringify([...log.msgs.values()][0].embeds), /Seen by.*"<@12>"/); assert.match(allText(await choose("10", [])), /already been looked at/);
+	assert.deepEqual((await getPage((await logIn("1")).session, "blacklist")).entries[0].witnesses, ["Name12"]);
+	assert.equal((await slash("11", "report", null)).modal.components.length, 5);
+});
+
+test("website: the blacklist page for members", async () => {
+	await setUpBlacklist(); db.update(schema.GUILD_TABLE).set({ timesRoleId: null }).run();
+	const { session: admin } = await logIn("1"); const status = async (session: string, path: string) => (await fetch(`${SITE}/api/${path}`, { headers: { cookie: session } })).status;
+	const setRoles = async (times: string, blacklist: string) => { await siteAct(admin, { type: "saveBot", values: { timesRoleId: times } }); await siteAct(admin, { type: "saveBlacklistSettings", values: { blacklistViewRoleId: blacklist } }); };
+	await playerForm("10", "Scammer", { reason: "First", guild: "Foes", user: "13" }); await approve(REVIEWER, find(log, "blacklist-approve").customId, ["kser"]);
+	await playerForm("11", "Scammer", { reason: "Second" }); await approve(REVIEWER, find(log, "blacklist-approve").customId, ["toxic"]);
+	await playerForm("11", "Waiting1", { reason: "Not checked yet" });
+
+	member("12").roles.cache.set("70", {});
+	try {
+		assert.deepEqual(await logIn("12", "blacklist"), { session: undefined, location: "/blacklist?problem=access" });
+		await setRoles("", "70");
+		const { session, location } = await logIn("12"); assert.equal(location, "/blacklist");
+		const page = await getPage(session, "members/blacklist");
+		assert.deepEqual([page.pages, page.isAdmin], [["/blacklist"], false]);
+		assert.deepEqual(page.entries.map((entry: any) => [entry.ign, entry.guild, entry.categories, entry.reason, entry.history.map((report: any) => report.reason)]), [["Scammer", "Foes", ["kser", "toxic"], "First", ["Second"]]]);
+		// No names, accounts, links to the private channel, or reports nobody has checked
+		assert.doesNotMatch(JSON.stringify(page), /Name\d|user_|discord\.com|Waiting1|reporter|"by"|accounts|witnesses/);
+		for (const path of ["state", "blacklist", "log", "access"]) assert.equal(await status(session, path), 401, path);
+		assert.equal((await siteAct(session, { type: "addPlayer", ign: "Abc", reason: "x", categories: ["toxic"] })).status, 401);
+
+		// Each page has its own role
+		assert.equal(await status(session, "members/times"), 401); assert.equal(await status(session, "members/blacklist"), 200, "still logged in");
+		assert.deepEqual(await logIn("12", "times"), { session: undefined, location: "/times?problem=access" });
+		await setRoles("70", ""); assert.equal(await status(session, "members/blacklist"), 401); assert.equal(await status(session, "members/times"), 200);
+		await setRoles("", ""); assert.equal(await status(session, "members/times"), 401);
+		assert.equal((await logIn(REVIEWER, "blacklist")).location, "/blacklist", "reviewers don't need the role");
+	}
+	finally { member("12").roles.cache.clear(); await setRoles("", ""); }
 });
 
 test("website: the blacklist", async () => {

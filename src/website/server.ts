@@ -6,8 +6,8 @@ import type { Guild, GuildMember } from "discord.js";
 import { CLIENT } from "../client/client.ts";
 import { getAccess } from "./access.ts";
 import { runAction } from "./actions.ts";
-import { Auth } from "./auth.ts";
-import { getBlacklist } from "./blacklist.ts";
+import { Auth, MEMBER_PAGES, type MemberPage } from "./auth.ts";
+import { getBlacklist, getBlacklistForMembers } from "./blacklist.ts";
 import { ActionError } from "./context.ts";
 import { getLog } from "./log.ts";
 import { getPerson, searchPeople } from "./people.ts";
@@ -20,6 +20,10 @@ const FILES: Record<string, [file: string, type: string]> = {
 	"/": ["index.html", "text/html; charset=utf-8"],
 	"/times": ["times.html", "text/html; charset=utf-8"],
 	"/times.js": ["times.js", "text/javascript; charset=utf-8"],
+	"/blacklist": ["blacklist.html", "text/html; charset=utf-8"],
+	"/blacklist.js": ["blacklist.js", "text/javascript; charset=utf-8"],
+	"/blacklist-view.js": ["blacklist-view.js", "text/javascript; charset=utf-8"],
+	"/member-page.js": ["member-page.js", "text/javascript; charset=utf-8"],
 	"/shared.js": ["shared.js", "text/javascript; charset=utf-8"],
 	"/app.js": ["app.js", "text/javascript; charset=utf-8"],
 	"/style.css": ["style.css", "text/css; charset=utf-8"],
@@ -34,6 +38,12 @@ const PAGES: Record<string, (guild: Guild, params: URLSearchParams, viewer: Guil
 	"/api/log": getLog,
 	"/api/person": (guild, params) => getPerson(guild, params.get("id")),
 	"/api/people": (guild, params) => searchPeople(guild, params.get("search")),
+};
+
+/** What the pages for members need. Nothing here may have names of people in the server. */
+const MEMBER_DATA: Record<string, [page: MemberPage, get: (guild: Guild, params: URLSearchParams) => object]> = {
+	"/api/members/times": ["/times", getTimes],
+	"/api/members/blacklist": ["/blacklist", getBlacklistForMembers],
 };
 
 class HttpError extends Error {
@@ -97,7 +107,7 @@ export namespace Website {
 				return;
 			}
 			if (pathname === "/login") {
-				const { state, url } = Auth.startLogin(baseUrl, searchParams.get("page") === "times" ? "/times" : "/");
+				const { state, url } = Auth.startLogin(baseUrl, MEMBER_PAGES.find(page => page === `/${searchParams.get("page")}`) ?? "/");
 				res.writeHead(302, { "Set-Cookie": cookie("login", state, 600), Location: url }).end();
 				return;
 			}
@@ -123,9 +133,10 @@ export namespace Website {
 				sendJson(res, 200, await getState(guild, admin, guilds));
 				return;
 			}
-			if (pathname === "/api/times") {
-				const { guild, isAdmin } = await authorizeTimes(cookies.session);
-				sendJson(res, 200, { ...getTimes(guild, searchParams), isAdmin });
+			if (Object.hasOwn(MEMBER_DATA, pathname)) {
+				const [page, getData] = MEMBER_DATA[pathname];
+				const { guild, isAdmin, pages } = await authorizeMember(cookies.session, page);
+				sendJson(res, 200, { ...getData(guild, searchParams), server: guild.name, isAdmin, pages });
 				return;
 			}
 			if (Object.hasOwn(PAGES, pathname)) {
@@ -171,7 +182,7 @@ export namespace Website {
 		const guild = CLIENT.guilds.cache.get(session.guildId);
 		const admin = guild && await Auth.getAdmin(guild, session.userId, fresh);
 		if (!admin) {
-			if (!guild || !await Auth.canSeeTimes(guild, session.userId, fresh)) Auth.logout(token);
+			if (!guild || !(await Auth.getMemberPages(guild, session.userId, fresh)).length) Auth.logout(token);
 			throw new HttpError(401, "You aren't an admin any more.");
 		}
 		let list = serverLists.get(session.userId);
@@ -182,16 +193,17 @@ export namespace Website {
 		return { guild, admin, guilds: list.guilds };
 	}
 
-	/** Only for the queue times page. Everything else goes through `authorize`, which is for admins. */
-	async function authorizeTimes(token: string) {
+	/** Only for the pages for members. Everything else goes through `authorize`, which is for admins. */
+	async function authorizeMember(token: string, page: MemberPage) {
 		const session = Auth.getSession(token);
 		if (!session) throw new HttpError(401, "Log in first.");
 		const guild = CLIENT.guilds.cache.get(session.guildId);
-		if (!guild || !await Auth.canSeeTimes(guild, session.userId, false)) {
-			Auth.logout(token);
+		const pages = guild ? await Auth.getMemberPages(guild, session.userId, false) : [];
+		if (!pages.includes(page)) {
+			if (!pages.length) Auth.logout(token);
 			throw new HttpError(401, "You don't have access any more.");
 		}
-		return { guild, isAdmin: Boolean(await Auth.getAdmin(guild, session.userId, false)) };
+		return { guild, pages, isAdmin: Boolean(await Auth.getAdmin(guild, session.userId, false)) };
 	}
 
 	function readCookies(req: IncomingMessage): Record<string, string> {

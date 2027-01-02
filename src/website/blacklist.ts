@@ -30,6 +30,7 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 		reporter: report.reporterName,
 		time: Number(report.time),
 		link: link(report),
+		witnesses: report.witnesses.map(name),
 		by: name(report.decidedBy),
 		note: report.note,
 	});
@@ -60,9 +61,28 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 			by: name(entry.addedBy),
 			time: Number(entry.time),
 			link: link(entry),
+			witnesses: GuildBlacklistUtils.getSource(entry)?.witnesses.map(name) ?? [],
+			firstCategories: GuildBlacklistUtils.getSource(entry)?.categories ?? [],
 			history: GuildBlacklistUtils.getHistory(entry).map(report => ({ ...describeReport(report), categories: report.categories })),
 			accounts: accounts.filter(account => account.entryId === entry.id && account.status === AccountStatus.Same)
 				.map(account => ({ id: String(account.id), name: name(account.userId) })),
+		})),
+	};
+}
+
+/** The page for members. It says what players did, but never who reported, saw or approved it, or which Discord account is theirs. */
+export function getBlacklistForMembers(guild: Guild) {
+	return {
+		categories: GuildBlacklistUtils.CATEGORIES,
+		entries: GuildBlacklistUtils.getEntries(guild.id).map(entry => ({
+			id: String(entry.id),
+			ign: entry.ign,
+			guild: entry.guildName,
+			categories: entry.categories,
+			reason: entry.reason,
+			time: Number(entry.time),
+			firstCategories: GuildBlacklistUtils.getSource(entry)?.categories ?? [],
+			history: GuildBlacklistUtils.getHistory(entry).map(({ id, reason, guildName, categories, time }) => ({ id: String(id), reason, guild: guildName, categories, time: Number(time) })),
 		})),
 	};
 }
@@ -125,7 +145,7 @@ export const BLACKLIST_ACTIONS: Record<string, Action> = {
 		const needed = [PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles];
 		const reviewChannel = changed.blacklistReviewChannelId && await getPostableChannel(context, changed.blacklistReviewChannelId, needed);
 		const formChannel = changed.blacklistFormChannelId ? await getPostableChannel(context, changed.blacklistFormChannelId, needed) : changed.blacklistFormChannelId;
-		await GuildBlacklistUtils.setUp(store, { roleId: changed.blacklistRoleId, reviewChannelId: changed.blacklistReviewChannelId, formChannel });
+		await GuildBlacklistUtils.setUp(store, { roleId: changed.blacklistRoleId, viewRoleId: changed.blacklistViewRoleId, reviewChannelId: changed.blacklistReviewChannelId, formChannel });
 		record(context, "changed the blacklist settings");
 		const isPublic = reviewChannel && reviewChannel.permissionsFor(guild.id)?.has(PermissionFlagsBits.ViewChannel);
 		return { message: `Saved${isPublic ? `. Everyone can see #${reviewChannel.name}, so make it private or everyone can read the reports` : " the blacklist settings"}` };

@@ -60,6 +60,7 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	blacklistReviewChannelId: text("blacklist_review_channel_id").$type<Snowflake>(),
 	blacklistFormChannelId: text("blacklist_form_channel_id").$type<Snowflake>(),
 	blacklistFormMessageId: text("blacklist_form_message_id").$type<Snowflake>(),
+	blacklistViewRoleId: text("blacklist_view_role_id").$type<Snowflake>(), // can see the blacklist page for members on the website
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -510,6 +511,7 @@ export const BLACKLIST_REPORT_TABLE = sqliteTable("blacklist_report", ({
 	decidedBy: text("decided_by").$type<Snowflake>(),
 	decidedTime: integer("decided_time").$type<bigint>(),
 	note: text("note"), // why it was declined
+	witnesses: text("witnesses", { mode: "json" }).$type<Snowflake[]>().notNull().default([]),
 	// Once it's approved. These are kept as long as the player is on the blacklist.
 	entryId: integer("entry_id").$type<bigint>().references(() => BLACKLIST_ENTRY_TABLE.id, { onDelete: "set null" }),
 	categories: text("categories", { mode: "json" }).$type<BlacklistCategory[]>().notNull().default([]),

@@ -179,6 +179,7 @@ export const BLACKLIST_SETTINGS: FieldGroup[] = [
 			{ key: "blacklistRoleId", type: "select", label: "Role that approves reports", hint: "Being a bot admin isn't enough. People with Discord's Administrator permission can always do it", options: roles },
 			{ key: "blacklistReviewChannelId", type: "select", label: "Channel where reports are sent", hint: "Use a private one. The role is pinged there", options: textChannels("None, reports are off") },
 			{ key: "blacklistFormChannelId", type: "select", label: "Channel for the report button", hint: "Everyone can also use /report", options: textChannels("Not posted") },
+			{ key: "blacklistViewRoleId", type: "select", label: "Role that can see the page for members", hint: "It's at /blacklist, and never shows who reported someone", options: roles },
 		],
 	},
 ];

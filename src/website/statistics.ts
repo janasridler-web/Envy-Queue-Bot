@@ -33,7 +33,6 @@ function getHours(guild: Guild, params: URLSearchParams) {
 export function getTimes(guild: Guild, params: URLSearchParams) {
 	const first = StatisticsUtils.getFirstEventTime(guild.id);
 	return {
-		server: guild.name,
 		days: readDays(params),
 		since: first && Number(first),
 		queues: [...new Store(guild).dbQueues().values()].map(({ id, name }) => ({ id: String(id), name })),

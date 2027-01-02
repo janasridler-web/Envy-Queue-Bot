@@ -5,6 +5,7 @@ import { type DiscordAPIError, type Guild, type GuildMember, type Snowflake } fr
 import { CLIENT } from "../client/client.ts";
 import { Store } from "../db/store.ts";
 import { AdminUtils } from "../utils/admin.utils.ts";
+import { GuildBlacklistUtils } from "../utils/guild-blacklist.utils.ts";
 
 const SESSION_MS = 7 * 24 * 60 * 60_000;
 const LOGIN_MS = 10 * 60_000;
@@ -16,8 +17,12 @@ export interface Session {
 	expires: number;
 }
 
-/** Where a login goes back to: the admin site, or the queue times page for members. */
-export type LoginPage = "/" | "/times";
+/** The pages for members. Each one has its own role in the settings, and admins can open all of them. */
+export const MEMBER_PAGES = ["/times", "/blacklist"] as const;
+export type MemberPage = typeof MEMBER_PAGES[number];
+
+/** Where a login goes back to: the admin site, or a page for members. */
+export type LoginPage = "/" | MemberPage;
 
 /**
  * "Log in with Discord". Discord only tells us who someone is. Whether they're an admin is up to the bot's own admin list,
@@ -62,9 +67,10 @@ export namespace Auth {
 		let { page } = login;
 		let [guild] = await getAdminGuilds(userId);
 		if (!guild) {
-			guild = await findViewerGuild(userId);
-			if (!guild) return { page };
-			page = "/times"; // the only page they can open
+			// From the admin site, they're sent to a page they can open
+			const found = await findMemberPage(userId, page === "/" ? [...MEMBER_PAGES] : [page]);
+			if (!found) return { page };
+			({ guild, page } = found);
 		}
 
 		const now = Date.now();
@@ -100,9 +106,10 @@ export namespace Auth {
 		return guilds;
 	}
 
-	async function findViewerGuild(userId: Snowflake) {
+	async function findMemberPage(userId: Snowflake, pages: MemberPage[]) {
 		for (const guild of CLIENT.guilds.cache.values()) {
-			if (await canSeeTimes(guild, userId, true)) return guild;
+			const [page] = (await getMemberPages(guild, userId, true)).filter(page => pages.includes(page));
+			if (page) return { guild, page };
 		}
 	}
 
@@ -112,13 +119,17 @@ export namespace Auth {
 		return member && AdminUtils.isAdmin(new Store(guild), member) ? member : undefined;
 	}
 
-	/** The queue times page is for admins, and for members with the role chosen in the bot settings. */
-	export async function canSeeTimes(guild: Guild, userId: Snowflake, fresh: boolean) {
+	/** The pages for members that this person can open right now. */
+	export async function getMemberPages(guild: Guild, userId: Snowflake, fresh: boolean): Promise<MemberPage[]> {
 		const member = await getMember(guild, userId, fresh);
-		if (!member) return false;
+		if (!member) return [];
 		const store = new Store(guild);
 		const { timesRoleId } = store.dbGuild();
-		return AdminUtils.isAdmin(store, member) || Boolean(timesRoleId && member.roles.cache.has(timesRoleId));
+		const canOpen: Record<MemberPage, boolean> = {
+			"/times": AdminUtils.isAdmin(store, member) || Boolean(timesRoleId && member.roles.cache.has(timesRoleId)),
+			"/blacklist": GuildBlacklistUtils.canSeePage(store, member),
+		};
+		return MEMBER_PAGES.filter(page => canOpen[page]);
 	}
 
 	async function getMember(guild: Guild, userId: Snowflake, fresh: boolean): Promise<GuildMember | undefined> {

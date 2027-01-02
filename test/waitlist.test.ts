@@ -1715,6 +1715,23 @@ test("applications: names of people who are already in the server", async () => 
 	finally { state.gone.clear(); }
 });
 
+test("blacklist: review messages show what they did before, with a link to the website", async () => {
+	const { session } = await logIn("1"); await setUpBlacklist(); await turnOn(session).catch(() => null);
+	for (const [reason, category] of [["Took the helm", "scammer"], ["Killstealing", "kser"]]) { await playerForm("10", "Thief", { reason }); await approve(REVIEWER, find(log, "blacklist-approve").customId, [category]); }
+	const id = String(entries()[0].id), link = `http://localhost:39871/#player-${id}`;
+	log.msgs.clear(); apply("240", "x"); await turnOn(session);
+	await sendEvent("CREATE", { status: "SUBMITTED", request: apply("241", "Thief") });
+	const text = JSON.stringify(openQuestions()[0].embeds); assert.match(text, /Reports about them \(2\).*KSer.*Killstealing.*Scammer.*Took the helm/); assert.ok(text.includes(link));
+	await playerForm("11", "Thief", { reason: "Again" }); assert.ok(JSON.stringify(find(log, "blacklist-approve").embeds).includes(link), "reports about someone on the list");
+	assert.ok(JSON.stringify((await slash(REVIEWER, "guild-blacklist", "find", { name: "Thief" })).out[0]).includes(link));
+	// Someone who was confirmed before
+	await press(REVIEWER, openQuestions()[0].components[0].components[0].custom_id, openQuestions()[0]); log.msgs.clear();
+	await sendEvent("CREATE", { status: "SUBMITTED", request: apply("241", "Other") }); assert.ok(JSON.stringify([...log.msgs.values()][0]).includes(link));
+	// Without the website, there's no link
+	const url = process.env.WEBSITE_URL; delete process.env.WEBSITE_URL;
+	try { assert.ok(!JSON.stringify((await slash(REVIEWER, "guild-blacklist", "find", { name: "Thief" })).out[0]).includes("Full history")); } finally { process.env.WEBSITE_URL = url; }
+});
+
 test("applications: reads hundreds of old ones, and says when the form has changed", async () => {
 	const { session } = await logIn("1"); await setUpBlacklist();
 	// Lots of them were reviewed at the same moment

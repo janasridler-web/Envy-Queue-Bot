@@ -1,4 +1,4 @@
-import { createBlacklistView } from "/blacklist-view.js";
+import { createBlacklistView, getLinkedPlayer } from "/blacklist-view.js";
 import { busyTimes, button, DAY_NAMES, duration, h, plural, queueFilter, waitTimes } from "/shared.js";
 
 const POLL_MS = 3000;
@@ -17,7 +17,7 @@ let person;
 let lastJson = "";
 let loggedOut = false;
 let offline = false;
-let view = "queues";
+let view = getLinkedPlayer() ? "blacklist" : "queues";
 let search = "";
 let openPerson = null;
 let month = null; // YYYY-MM
@@ -166,6 +166,7 @@ function loginPage() {
 		problem === "access" && h("p", { class: "problem", role: "alert" }, "You don't have access. Only people on the bot's admin list can use this site."),
 		problem === "login" && h("p", { class: "problem", role: "alert" }, "The login didn't work. Try again. If it keeps happening, check the bot's log."),
 		h("a", { href: "/login" }, "Log in with Discord"),
+		getLinkedPlayer() && h("p", { class: "muted small" }, "Not a queue admin? ", h("a", { class: "plain", href: `/blacklist#${getLinkedPlayer()}` }, "Open this player on the page for members")),
 		h("p", { class: "muted small" }, "Looking for the queue times? ", h("a", { class: "plain", href: "/times" }, "Open queue times"))
 	);
 }
@@ -1279,3 +1280,8 @@ dialog.addEventListener("mousedown", event => {
 });
 
 poll();
+
+// A link to a player, opened while the site was already open in this tab
+window.addEventListener("hashchange", () => {
+	if (getLinkedPlayer() && !loggedOut) openPage("blacklist");
+});

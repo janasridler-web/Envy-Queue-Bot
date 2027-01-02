@@ -13,14 +13,38 @@ function withLinks(text) {
 		: part));
 }
 
+/** The player that a link from Discord is about, like /#player-12. Remembered for this tab, because logging in leaves the page. */
+export function getLinkedPlayer() {
+	const linked = location.hash.match(/^#(player-\d+)$/)?.[1];
+	try {
+		if (linked) sessionStorage.setItem("player", linked);
+		return linked ?? sessionStorage.getItem("player");
+	}
+	catch {
+		return linked;
+	}
+}
+
+function forgetLinkedPlayer() {
+	history.replaceState(null, "", location.pathname);
+	try {
+		sessionStorage.removeItem("player");
+	}
+	catch {
+		// it wasn't saved either
+	}
+}
+
 /** Keeps track of what's open. `redraw` draws the whole page again. */
 export function createBlacklistView(redraw) {
 	let tab = null;
 	let search = "";
 	let category = "";
+	let isGone = false; // the link was about someone who isn't on the blacklist any more
 	let chosen = null; // what they clicked. Otherwise the first one is shown, except on a phone.
 
 	function choose(key) {
+		isGone = false;
 		chosen = key;
 		redraw();
 		document.querySelector(".bl-detail")?.scrollTo(0, 0);
@@ -70,6 +94,13 @@ export function createBlacklistView(redraw) {
 			detail: () => reportDetail(report, names, actions, true),
 		})) : [];
 
+		const linked = getLinkedPlayer();
+		if (linked) {
+			forgetLinkedPlayer();
+			tab = "players";
+			chosen = linked;
+			isGone = !players.some(({ key }) => key === linked);
+		}
 		// Only chosen once, so the page doesn't change by itself when a report comes in
 		tab ??= reviews.length && actions.canReview ? "reviews" : "players";
 		const tabs = { reviews: ["To review", reviews, "Nothing to review."], players: ["Players", players, "Nobody is on the blacklist."], declined: ["Declined", declined, "No declined reports in the last 90 days."] };
@@ -79,6 +110,7 @@ export function createBlacklistView(redraw) {
 		const shown = picked ?? rows[0];
 
 		return [
+			isGone && h("p", { class: "notice" }, "The player from that link isn't on the blacklist any more."),
 			h("div", { class: "bl-bar" },
 				actions && h("div", { class: "tabs", role: "group", "aria-label": "Show" }, Object.entries(tabs).map(([key, [label, list]]) => button(`${label} (${list.length})`, () => {
 					tab = key;

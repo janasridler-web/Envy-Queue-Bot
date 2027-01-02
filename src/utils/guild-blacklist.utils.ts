@@ -39,6 +39,7 @@ import { HoldUtils } from "./hold.utils.ts";
 import { MemberUtils } from "./member.utils.ts";
 import { PersonLogUtils } from "./person-log.utils.ts";
 import { escapeMarkdown } from "./string.utils.ts";
+import { WebsiteLinkUtils } from "./website-link.utils.ts";
 import { WebsiteLogUtils } from "./website-log.utils.ts";
 
 const MAX_WAITING_REPORTS = 5; // per person
@@ -294,7 +295,17 @@ export namespace GuildBlacklistUtils {
 				for (const entry of found) await reportMatch(store, entry, userId, isWaiting ? "applied" : "joined", ping);
 			}
 			const known = isNew && isWaiting && own.find(account => account.status === AccountStatus.Same);
-			if (known) await tellReviewers(store, `${userMention(userId)} (${escapeMarkdown(username ?? "unknown")}) applied to join the server. That account belongs to ${bold(escapeMarkdown(getEntry(store.guild.id, known.entryId).ign))}, who is on the blacklist. I haven't changed their application.`);
+			if (!known) continue;
+			const entry = getEntry(store.guild.id, known.entryId);
+			const reports = getApprovedReports(entry);
+			await postForReview(store, {
+				content: `${userMention(userId)} (${escapeMarkdown(username ?? "unknown")}) applied to join the server. That account belongs to ${bold(escapeMarkdown(entry.ign))}, who is on the blacklist. I haven't changed their application.`,
+				embeds: [new EmbedBuilder()
+					.setTitle(escapeMarkdown(entry.ign))
+					.setDescription(`${getCategoryNames(entry.categories).join(", ")}\n${describeReason(entry.reason)}`)
+					.addFields(...(reports.length ? [{ name: `Reports about them (${reports.length})`, value: listReports(reports) }] : []), ...getHistoryLink(entry))],
+				components: [],
+			});
 		}
 	}
 
@@ -831,6 +842,7 @@ export namespace GuildBlacklistUtils {
 		const isWaiting = report.status === ReportStatus.Waiting;
 		const applicants = isWaiting && !report.userId ? getApplicants(report.guildId, report.ignKey).slice(0, 10) : [];
 		const entry = isWaiting && findByName(report.guildId, report.ign);
+		const listed = entry || (report.entryId && getEntry(report.guildId, report.entryId));
 		const embed = new EmbedBuilder()
 			.setTitle(escapeMarkdown(report.ign))
 			.setDescription(describeReason(report.reason))
@@ -847,6 +859,7 @@ export namespace GuildBlacklistUtils {
 		if (report.status !== ReportStatus.Waiting) {
 			embed.addFields({ name: report.status === ReportStatus.Approved ? "Approved by" : "Declined by", value: `${userMention(report.decidedBy)}${report.note ? `: ${escapeMarkdown(report.note)}` : ""}` });
 		}
+		if (listed) embed.addFields(getHistoryLink(listed));
 		return {
 			embeds: [embed],
 			components: isWaiting
@@ -872,12 +885,25 @@ export namespace GuildBlacklistUtils {
 		return lines.join("\n");
 	}
 
+	/** A link to everything about them, or nothing if the website is off. Discord may refuse buttons to localhost, so it's text. */
+	function getHistoryLink(entry: DbBlacklistEntry) {
+		const link = WebsiteLinkUtils.getPlayerLink(entry.id);
+		return link ? [{ name: "Full history", value: `[Open ${escapeMarkdown(entry.ign)} on the website](${link})` }] : [];
+	}
+
+	/** Every approved report about a player, newest first. */
+	function getApprovedReports(entry: DbBlacklistEntry) {
+		return [getSource(entry), ...getHistory(entry)].filter(Boolean).reverse();
+	}
+
 	function getMatchView(entry: DbBlacklistEntry, account: DbBlacklistAccount) {
+		const reports = getApprovedReports(entry);
 		const application = getApplication(account.guildId, account.userId);
 		return {
 			embeds: [new EmbedBuilder()
 				.setTitle(`Is this ${escapeMarkdown(entry.ign)}?`)
-				.setDescription(`${userMention(account.userId)}${application?.username ? ` (${escapeMarkdown(application.username)})` : ""}${application?.answer ? `\nName on their application: ${escapeMarkdown(application.answer)}` : ""}\n\n${bold(`Why ${escapeMarkdown(entry.ign)} is on the blacklist`)}\n${describeReason(entry.reason)}`)],
+				.setDescription(`${userMention(account.userId)}${application?.username ? ` (${escapeMarkdown(application.username)})` : ""}${application?.answer ? `\nName on their application: ${escapeMarkdown(application.answer)}` : ""}\n\n${bold(`Why ${escapeMarkdown(entry.ign)} is on the blacklist`)}\n${getCategoryNames(entry.categories).join(", ")}\n${describeReason(entry.reason)}`)
+				.addFields(...(reports.length ? [{ name: `Reports about them (${reports.length})`, value: listReports(reports) }] : []), ...getHistoryLink(entry))],
 			components: [row(
 				button(`${SAME_ID}:${account.id}`, "Yes, keep them out", ButtonStyle.Danger),
 				button(`${DIFFERENT_ID}:${account.id}`, "No, let them in", ButtonStyle.Secondary)
@@ -912,7 +938,8 @@ export namespace GuildBlacklistUtils {
 					{
 						name: entry.reporterName ? "Approved by" : "Added by",
 						value: `${userMention(entry.addedBy)}, ${added}${entry.reporterName ? `. Reported by ${escapeMarkdown(entry.reporterName)}` : ""}`,
-					}
+					},
+					...getHistoryLink(entry)
 				)],
 			components: canReview(store, member)
 				? [row(button(`${EDIT_ID}:${entry.id}`, "Edit", ButtonStyle.Primary), button(`${REMOVE_ID}:${entry.id}`, "Take off the blacklist", ButtonStyle.Danger))]

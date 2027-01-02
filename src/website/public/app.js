@@ -863,21 +863,25 @@ function openPlayer(entry) {
 	let userId = "";
 	const results = h("div", { class: "results", "aria-live": "polite" });
 	const person = h("input", {
-		type: "search", placeholder: "Start of their name",
-		oninput: event => findPeople(event.target.value, people => {
-			userId = "";
-			if (!Array.isArray(people) || !people.length) {
-				results.replaceChildren(people ? "Nobody's name starts with that." : "");
-				if (typeof people === "string") results.replaceChildren(people);
-				return;
-			}
-			results.replaceChildren(...people.slice(0, 6).map(({ user, name, tag }) => button(`${name} (@${tag})`, () => {
-				userId = user;
-				person.value = name;
-				results.replaceChildren(h("span", {}, "Chosen: ", h("b", {}, name)));
-			})));
-		}),
+		type: "search", placeholder: "Type a name, then pick them from the list",
+		oninput: event => {
+			userId = ""; // it may be about someone else now
+			findPeople(event.target.value, showPeople);
+		},
 	});
+	function showPeople(people) {
+		if (!Array.isArray(people) || !people.length) {
+			results.replaceChildren(people ? "Nobody's name starts with that." : "");
+			if (typeof people === "string") results.replaceChildren(people);
+			return;
+		}
+		results.replaceChildren(...people.slice(0, 6).map(({ user, name, tag }) => button(`${name} (@${tag})`, () => {
+			userId = user;
+			person.value = name;
+			results.replaceChildren(h("span", {}, "Chosen: ", h("b", {}, name)));
+		})));
+		results.scrollIntoView({ block: "nearest" });
+	}
 	const showError = message => { dialog.querySelector(".error").textContent = message; };
 	openDialog({
 		title: entry ? `Edit ${entry.ign}` : "Add a player",
@@ -890,7 +894,7 @@ function openPlayer(entry) {
 			entry?.accounts.length > 0 && h("div", { class: "stack" }, h("span", {}, "Their Discord accounts"), entry.accounts.map(account => h("div", { class: "account-row" },
 				h("span", {}, account.name),
 				button("Remove", () => act({ type: "removePlayerAccount", id: account.id }, showError), { "aria-label": `Remove the account ${account.name}` })))),
-			labelled(entry?.accounts.length ? "Add another Discord account" : "Their Discord account (optional)", person, "They're taken out of the queues straight away"),
+			labelled(entry?.accounts.length ? "Add another Discord account" : "Their Discord account (optional)", person, "Use the start of their Discord name. They're taken out of the queues straight away"),
 			results
 		),
 		onsubmit: showProblem => {

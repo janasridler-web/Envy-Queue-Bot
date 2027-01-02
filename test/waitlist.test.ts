@@ -44,6 +44,18 @@ const { CallNextUtils } = await import("../src/utils/call-next.utils.ts");
 const { HoldUtils } = await import("../src/utils/hold.utils.ts");
 
 const json = (value: any) => JSON.parse(JSON.stringify(value));
+/** Like json, and refuses what Discord would refuse. */
+const check = (value: any) => {
+	const message = json(value);
+	if (message.content?.length > 2000) throw new Error("Invalid Form Body: content");
+	for (const { title, description, fields = [], footer } of message.embeds ?? []) {
+		const bad = fields.find((field: any) => !field.name?.trim() || !field.value?.trim() || field.name.length > 256 || field.value.length > 1024);
+		if (bad) throw new Error(`Invalid Form Body: field ${JSON.stringify(bad)}`);
+		const length = [title, description, footer?.text, ...fields.flatMap((field: any) => [field.name, field.value])].join("").length;
+		if (fields.length > 25 || title?.length > 256 || description?.length > 4096 || length > 6000) throw new Error("Invalid Form Body: embed");
+	}
+	return message;
+};
 const settle = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
 let nextId = 5000;
 const state = { dmsBlocked: false, privateFails: false, admins: new Set(["1"]), cannotSeeChecks: new Set<string>(), roles: new Set<string>(), cannotPing: false, gone: new Set<string>() };
@@ -51,13 +63,13 @@ const privates: any[] = [];
 
 function makeChannel(id: string) {
 	const msgs = new Map<string, any>();
-	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), json(p)); }, delete: async () => { msgs.delete(m.id); } });
+	const wrap = (m: any) => ({ ...m, channelId: id, channel, edit: async (p: any) => { Object.assign(msgs.get(m.id), check(p)); }, delete: async () => { msgs.delete(m.id); } });
 	const channel: any = {
 		id, msgs, guild: null, type: 0, name: `channel-${id}`, permissionsFor: () => ({ has: () => !state.cannotPing }), isSendable: () => true,
-		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : json(p)) }; msgs.set(m.id, m); return wrap(m); },
+		send: async (p: any) => { const m = { id: String(++nextId), ...(typeof p === "string" ? { content: p } : check(p)) }; msgs.set(m.id, m); return wrap(m); },
 		messages: {
 			fetch: async (mid: string) => { if (!msgs.has(mid)) throw new Error("404"); return wrap(msgs.get(mid)); },
-			edit: async (mid: string, p: any) => { Object.assign(msgs.get(mid), json(p)); },
+			edit: async (mid: string, p: any) => { Object.assign(msgs.get(mid), check(p)); },
 			delete: async (mid: string) => { if (!msgs.delete(mid)) throw new Error("404"); },
 		},
 	};
@@ -107,7 +119,7 @@ function interaction(u: string, kind: string, extra: any) {
 		type: 3, user: member(u).user, member: member(u), guild, guildId: G, channel: main, channelId: "51", out: [], replied: false, deferred: false, ...extra,
 	};
 	for (const k of ["isChatInputCommand", "isAutocomplete", "isButton", "isModalSubmit", "isUserSelectMenu"]) i[k] = () => k === kind;
-	const push = (p: any) => { const m = typeof p === "string" ? { content: p } : json(p); i.out.push(m); return { ...m, id: String(++nextId), channel: main, fetch: async () => ({ ...m, channel: main }) }; };
+	const push = (p: any) => { const m = typeof p === "string" ? { content: p } : check(p); i.out.push(m); return { ...m, id: String(++nextId), channel: main, fetch: async () => ({ ...m, channel: main }) }; };
 	i.reply = async (p: any) => { i.replied = true; return push(p); };
 	i.editReply = async (p: any) => { i.replied = true; return push(p); };
 	i.followUp = async (p: any) => {
@@ -1381,6 +1393,18 @@ test("blacklist: every approved report about a player is kept", async () => {
 	await playerForm("13", "Scammer", { reason: "*".repeat(1500), guild: "Foes" });
 	for (const field of waitingReport().embeds[0].fields) assert.ok(field.value.length <= 1024);
 	assert.match(JSON.stringify(waitingReport().embeds), /and \d+ more/);
+});
+
+test("blacklist: a player who was added by hand can be reported, and a report that couldn't be posted isn't lost", async () => {
+	await setUpBlacklist(); await playerForm(REVIEWER, "Thief", { target: "add" });
+	assert.match((await playerForm("10", "Thief", { reason: "Stole again" })).text(), /was sent/);
+	assert.match(find(log, "blacklist-approve").content, /already on the blacklist/); assert.doesNotMatch(JSON.stringify(find(log, "blacklist-approve").embeds), /Other reports/);
+
+	const { send } = log; log.msgs.clear(); log.send = async () => { throw new Error("Missing Access"); };
+	try { assert.match((await playerForm("11", "Robber")).text(), /was saved, but I couldn't post it/); } finally { log.send = send; }
+	const { GuildBlacklistUtils } = await import("../src/utils/guild-blacklist.utils.ts");
+	await GuildBlacklistUtils.postMissingReports(new Store(guild)); await GuildBlacklistUtils.postMissingReports(new Store(guild));
+	assert.equal(log.msgs.size, 1, "posted once"); assert.match((await approve(REVIEWER, find(log, "blacklist-approve").customId)).text(), /Robber.*on the blacklist now/);
 });
 
 test("blacklist: a known Discord account is taken out of every queue and can't use them", async () => {

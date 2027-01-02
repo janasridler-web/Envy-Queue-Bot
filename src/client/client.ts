@@ -1,8 +1,10 @@
 import { Client as DiscordClient, GatewayIntentBits, LimitedCollection, type Message, Options } from "discord.js";
 
 import { checkForMigration } from "../db/legacy-migration/migrate.ts";
+import { Store } from "../db/store.ts";
 import { ClientListeners } from "../listeners/client.listeners.ts";
 import { ClientUtils } from "../utils/client.utils.ts";
+import { GuildBlacklistUtils } from "../utils/guild-blacklist.utils.ts";
 import { WaitlistUtils } from "../utils/waitlist.utils.ts";
 import { ScheduleUtils } from "../utils/schedule.utils.ts";
 import { Website } from "../website/server.ts";
@@ -96,6 +98,8 @@ export namespace Client {
 			Website.start();
 
 			await ScheduleUtils.catchUpPriority();
+
+			for (const guild of CLIENT.guilds.cache.values()) await GuildBlacklistUtils.postMissingReports(new Store(guild));
 
 			ClientUtils.checkForOfflineVoiceChanges();
 

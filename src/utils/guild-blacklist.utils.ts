@@ -459,11 +459,26 @@ export namespace GuildBlacklistUtils {
 		}).catch(() => null); // they block DMs
 	}
 
+	async function postReport(store: Store, report: DbBlacklistReport, { files = [], note = "" }: { files?: { attachment: string, name: string }[], note?: string }) {
+		const isListed = Boolean(findByName(report.guildId, report.ign));
+		const content = `New report about ${bold(escapeMarkdown(report.ign))}${isListed ? ", who is already on the blacklist" : ""}.${note}`;
+		const message = await postForReview(store, { ...getReportView(report), content, files }, !isListed);
+		if (message) db.update(BLACKLIST_REPORT_TABLE).set({ channelId: message.channelId, messageId: message.id }).where(eq(BLACKLIST_REPORT_TABLE.id, report.id)).run();
+		return Boolean(message);
+	}
+
+	/** When the bot starts: posts the reports that couldn't be posted when they were sent. */
+	export async function postMissingReports(store: Store) {
+		if (!isSetUp(store)) return;
+		for (const report of getReports(store.guild.id, ReportStatus.Waiting)) {
+			if (!report.messageId) await postReport(store, report, { note: " I couldn't post this when it was sent. If they added screenshots, ask them for those." });
+		}
+	}
+
 	async function submitReport(inter: ModalInteraction, values: BlacklistModal.Values) {
 		const { store } = inter;
 		if (!isSetUp(store)) throw problem("Reports aren't set up yet.");
 		const { ign, reason, guildName } = readDetails(values);
-		const isListed = Boolean(findByName(inter.guildId, ign));
 		const own = getReports(inter.guildId, ReportStatus.Waiting).filter(report => report.reporterId === inter.user.id);
 		if (own.some(report => report.ignKey === toKey(ign) && report.reason === reason)) throw problem("You've already sent this report. An admin will look at it.");
 		if (own.length >= MAX_WAITING_REPORTS) throw problem(`You have ${own.length} reports waiting for an answer. You can send more once an admin has looked at them.`);
@@ -480,14 +495,13 @@ export namespace GuildBlacklistUtils {
 			reporterName: inter.member.displayName,
 			time: BigInt(Date.now()),
 		}).returning().get();
-		const view = { ...getReportView(report), content: `New report about ${bold(escapeMarkdown(ign))}${isListed ? ", who is already on the blacklist" : ""}.` };
 		const files = (values.files ?? []).map(({ url, name }) => ({ attachment: url, name }));
-		const message = await postForReview(store, { ...view, files }, !isListed)
+		const isPosted = await postReport(store, report, { files })
 			// The pictures may be too big for the bot to post
-			?? (files.length ? await postForReview(store, { ...view, content: `${view.content} I couldn't add their screenshots, so ask them for those.` }, !isListed) : undefined);
-		if (message) db.update(BLACKLIST_REPORT_TABLE).set({ channelId: message.channelId, messageId: message.id }).where(eq(BLACKLIST_REPORT_TABLE.id, report.id)).run();
+			|| (files.length > 0 && await postReport(store, report, { note: " I couldn't add their screenshots, so ask them for those." }));
 		await refreshWaiting(store, report.ignKey, report.id);
 		PersonLogUtils.add(inter.guildId, inter.user.id, "Reported a player for the blacklist");
+		if (!isPosted) return `Your report about ${bold(escapeMarkdown(ign))} was saved, but I couldn't post it in the admins' channel. Please tell an admin, so they know to look at it on the website.`;
 		return `Thanks. Your report about ${bold(escapeMarkdown(ign))} was sent. Only the admins can see it, and I'll try to DM you when they've decided.`;
 	}
 
@@ -678,7 +692,7 @@ export namespace GuildBlacklistUtils {
 				{ name: "Guild", value: escapeMarkdown(report.guildName ?? "Not given"), inline: true },
 				...(report.userId ? [{ name: "Their Discord", value: userMention(report.userId), inline: true }] : []),
 				{ name: "Reported by", value: report.reporterId ? `${userMention(report.reporterId)} (${escapeMarkdown(report.reporterName)})` : escapeMarkdown(report.reporterName), inline: true },
-				...(others ? [{ name: `Other reports about them (${others.length})`, value: listReports(others) }] : [])
+				...(others.length ? [{ name: `Other reports about them (${others.length})`, value: listReports(others) }] : [])
 			);
 		if (report.status !== ReportStatus.Waiting) {
 			embed.addFields({ name: report.status === ReportStatus.Approved ? "Approved by" : "Declined by", value: `${userMention(report.decidedBy)}${report.note ? `: ${escapeMarkdown(report.note)}` : ""}` });

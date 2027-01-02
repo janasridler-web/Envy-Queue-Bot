@@ -46,9 +46,9 @@ export function createBlacklistView(redraw) {
 			...data.matches.map(match => ({
 				key: `match-${match.id}`,
 				title: match.ign,
-				side: "Same name",
+				side: match.isApplying ? "Applying to join" : "Same name",
 				line: `Is ${match.name} the same person?`,
-				isFound: matches([match.ign, match.name, match.reason]),
+				isFound: matches([match.ign, match.name, match.answer, match.reason]),
 				detail: () => matchDetail(match, actions),
 			})),
 			...data.reports.map(report => ({
@@ -169,6 +169,7 @@ function reportDetail(report, names, actions, isDeclined) {
 			["Reported by", `${report.reporter}, ${dayOf(report.time)}`],
 			["Seen by", report.witnesses.join(", ")],
 			["Discord", report.discord],
+			["Could be", report.applicants?.length > 0 && `${report.applicants.join(", ")}, who gave this name when they applied to join`],
 			["Declined by", isDeclined && `${report.by}${report.note ? `: ${report.note}` : ""}`],
 		],
 		report.listed && h("p", { class: "bl-listed" }, `Already on the blacklist for ${names(report.listed).join(", ") || "no category yet"}. Approving adds this to what they did.`),
@@ -189,8 +190,10 @@ function matchDetail(match, actions) {
 			button("Yes, keep them out", () => actions.answer(match, true), { class: "danger", "data-key": "bl-same" }),
 			button("No, let them in", () => actions.answer(match, false), { "data-key": "bl-different" }),
 		],
-		[["In this server", `${match.name}${match.tag ? ` (@${match.tag})` : ""}`], ["On the blacklist", match.ign]],
-		h("p", {}, "They have the same name. They can't join a queue until this is answered, but keep a spot they already have."),
+		[[match.isApplying ? "Applying to join" : "In this server", `${match.name}${match.tag ? ` (@${match.tag})` : ""}`], ["Their application", match.answer], ["On the blacklist", match.ign]],
+		h("p", {}, match.isApplying
+			? "Their application to join the server is still waiting. Approve or reject it in Discord. This answer only decides if they can use the queues."
+			: "They have the same name. They can't join a queue until this is answered, but keep a spot they already have."),
 		h("h3", {}, `What ${match.ign} did`),
 		h("p", { class: "reason" }, withLinks(match.reason))
 	);

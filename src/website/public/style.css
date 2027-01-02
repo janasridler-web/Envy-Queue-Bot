@@ -101,6 +101,9 @@ h2 { font-size: 20px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhe
 .notice { max-width: 860px; margin-bottom: 18px; padding: 12px 16px; background: #2b3a66; border: 1px solid #8fb4ff; border-radius: 10px; }
 .categories { display: flex; flex-wrap: wrap; gap: 6px; }
 .categories span { padding: 1px 10px; border: 1px solid #b99a52; border-radius: 12px; background: #43381d; color: var(--gold); font-size: 14px; font-weight: 600; }
+.checks.questions { display: grid; gap: 10px; }
+.checks.questions small { display: block; color: var(--muted); font-size: 14px; }
+.on { font-weight: 600; color: var(--gold); }
 .checks.two-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .reason { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .account-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; overflow-wrap: anywhere; }

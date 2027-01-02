@@ -68,6 +68,7 @@ Players who can't use any queue, by their name in the game. Members report them,
 - **Blacklist**, at `/blacklist` on the website, is a page for members. It has names, guilds, categories and what happened, but never who reported, saw or approved it. Choose which role can see it in the blacklist settings. Until then, only admins and reviewers can open it.
 - `/guild-blacklist list`, `find` and `add` show and change the blacklist. Bot admins can see it, but only reviewers can change it. It's also on the website.
 - If a player's Discord account is added, that account can't use the queues. Otherwise, the bot looks for their name in people's nicknames, display names and usernames. Anyone with the same name can't join until a reviewer says if it's them. Someone who uses a completely different name isn't noticed.
+- The bot can also read the name people give when they **apply to join the server**. On the website, go to **Blacklist** and press **Join applications** to choose the question. It needs the **Kick Members** permission, because Discord only shows applications to bots that have it. It only saves the answer to that question, and never approves, rejects or kicks anyone. Reviewers are asked about applicants who could be on the blacklist, and a name on an application counts like a Discord name.
 - `/blacklist` is something else: it blocks Discord accounts or roles from single queues.
 
 ## Admin website

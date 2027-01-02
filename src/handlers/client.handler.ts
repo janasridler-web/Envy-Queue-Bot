@@ -16,6 +16,7 @@ import { compact, concat, shuffle } from "lodash-es";
 import { Queries } from "../db/queries.ts";
 import { Store } from "../db/store.ts";
 import { MemberRemovalReason } from "../types/db.types.ts";
+import { ApplicationUtils } from "../utils/application.utils.ts";
 import { CallNextUtils } from "../utils/call-next.utils.ts";
 import { DisplayUtils } from "../utils/display.utils.ts";
 import { MemberUtils } from "../utils/member.utils.ts";
@@ -79,6 +80,10 @@ export namespace ClientHandler {
 			reason: MemberRemovalReason.NotFound,
 			by: { userId: member.id },
 		});
+	}
+
+	export async function handleRaw(packet: { t: string, d: any }) {
+		await ApplicationUtils.handleGatewayEvent(packet).catch(error => console.error("Couldn't read an application to join:", error.message));
 	}
 
 	export function handleChannelDelete(channel: DMChannel | NonThreadGuildBasedChannel) {

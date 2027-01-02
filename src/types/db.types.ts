@@ -50,6 +50,12 @@ export enum BlacklistCategory {
 	HuntedGuildies = "hunted-guildies",
 }
 
+/** Of someone who applied to join the server. Rejected ones aren't kept. These are Discord's own names. */
+export enum ApplicationStatus {
+	Submitted = "SUBMITTED",
+	Approved = "APPROVED",
+}
+
 export enum AccountStatus {
 	// has the same name, and nobody has checked yet
 	Possible = "possible",

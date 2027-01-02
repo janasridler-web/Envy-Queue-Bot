@@ -7,7 +7,7 @@ import { CLIENT } from "../client/client.ts";
 import { getAccess } from "./access.ts";
 import { runAction } from "./actions.ts";
 import { Auth, MEMBER_PAGES, type MemberPage } from "./auth.ts";
-import { getBlacklist, getBlacklistForMembers } from "./blacklist.ts";
+import { getApplicationSettings, getBlacklist, getBlacklistForMembers } from "./blacklist.ts";
 import { ActionError } from "./context.ts";
 import { getLog } from "./log.ts";
 import { getPerson, searchPeople } from "./people.ts";
@@ -32,6 +32,7 @@ const FILES: Record<string, [file: string, type: string]> = {
 /** What each admin page needs besides the queues. Only loaded while that page is open. */
 const PAGES: Record<string, (guild: Guild, params: URLSearchParams, viewer: GuildMember) => unknown> = {
 	"/api/blacklist": (guild, _, viewer) => getBlacklist(guild, viewer),
+	"/api/applications": (guild, _, viewer) => getApplicationSettings(guild, viewer),
 	"/api/away": getAway,
 	"/api/access": getAccess,
 	"/api/statistics": getStatistics,

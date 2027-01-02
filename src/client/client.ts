@@ -3,6 +3,7 @@ import { Client as DiscordClient, GatewayIntentBits, LimitedCollection, type Mes
 import { checkForMigration } from "../db/legacy-migration/migrate.ts";
 import { Store } from "../db/store.ts";
 import { ClientListeners } from "../listeners/client.listeners.ts";
+import { ApplicationUtils } from "../utils/application.utils.ts";
 import { ClientUtils } from "../utils/client.utils.ts";
 import { GuildBlacklistUtils } from "../utils/guild-blacklist.utils.ts";
 import { WaitlistUtils } from "../utils/waitlist.utils.ts";
@@ -17,6 +18,8 @@ export const CLIENT = new DiscordClient({
 		GatewayIntentBits.GuildVoiceStates,
 		// Required for DisplayUpdateType.LatestMessage
 		GatewayIntentBits.GuildMessages,
+		// Required for applications to join the server
+		GatewayIntentBits.GuildModeration,
 	],
 	makeCache: Options.cacheWithLimits({
 		...Options.DefaultMakeCacheSettings,
@@ -100,6 +103,8 @@ export namespace Client {
 			await ScheduleUtils.catchUpPriority();
 
 			for (const guild of CLIENT.guilds.cache.values()) await GuildBlacklistUtils.postMissingReports(new Store(guild));
+
+			ApplicationUtils.start();
 
 			ClientUtils.checkForOfflineVoiceChanges();
 

@@ -17,6 +17,9 @@ export namespace ClientListeners {
 
 		CLIENT.on(Events.ChannelDelete, ClientHandler.handleChannelDelete);
 
+		// discord.js has no event for applications to join yet
+		CLIENT.on(Events.Raw as any, ClientHandler.handleRaw);
+
 		CLIENT.on(Events.VoiceStateUpdate, ClientHandler.handleVoiceStateUpdate);
 	}
 }

@@ -4,6 +4,7 @@ import { get } from "lodash-es";
 
 import {
 	AccountStatus,
+	ApplicationStatus,
 	AwayActivity,
 	BlacklistCategory,
 	Color,
@@ -61,6 +62,10 @@ export const GUILD_TABLE = sqliteTable("guild", ({
 	blacklistFormChannelId: text("blacklist_form_channel_id").$type<Snowflake>(),
 	blacklistFormMessageId: text("blacklist_form_message_id").$type<Snowflake>(),
 	blacklistViewRoleId: text("blacklist_view_role_id").$type<Snowflake>(), // can see the blacklist page for members on the website
+
+	// Reading names in the game from applications to join the server
+	applicationsToggle: integer("applications_toggle", { mode: "boolean" }).notNull().default(false),
+	applicationQuestions: text("application_questions", { mode: "json" }).$type<string[]>().notNull().default([]),
 }));
 
 export type NewGuild = typeof GUILD_TABLE.$inferInsert;
@@ -541,6 +546,26 @@ export const BLACKLIST_ACCOUNT_TABLE = sqliteTable("blacklist_account", ({
 }));
 
 export type DbBlacklistAccount = typeof BLACKLIST_ACCOUNT_TABLE.$inferSelect;
+
+
+// Which name in the game people gave when they applied to join the server. The other answers aren't saved.
+export const APPLICATION_TABLE = sqliteTable("application", ({
+	id: integer("id").$type<bigint>().primaryKey({ autoIncrement: true }),
+
+	guildId: text("guild_id").$type<Snowflake>().notNull().references(() => GUILD_TABLE.guildId, { onDelete: "cascade" }),
+	requestId: text("request_id").$type<Snowflake>().notNull(),
+	userId: text("user_id").$type<Snowflake>().notNull(),
+	username: text("username"),
+	answer: text("answer"),
+	status: text("status").$type<ApplicationStatus>().notNull(),
+	time: integer("time").$type<bigint>().notNull(),
+}),
+(table) => ({
+	unq: unique().on(table.guildId, table.requestId),
+	guildUserIndex: index("application_guild_id_user_id_index").on(table.guildId, table.userId),
+}));
+
+export type DbApplication = typeof APPLICATION_TABLE.$inferSelect;
 
 
 export const PATCH_NOTE_TABLE = sqliteTable("patch_note", ({

@@ -1789,6 +1789,31 @@ test("blacklist: players who were taken off are remembered", async () => {
 	await siteAct(session, { type: "forgetPlayer", id: (await blacklist()).removed[0].id }); assert.equal((await blacklist()).removed.length, 0);
 });
 
+test("applications: applying again after being let in, even if Discord uses the same application", async () => {
+	const { session } = await logIn("1"); await setUpBlacklist(); await turnOn(session); await playerForm(REVIEWER, "Thief", { target: "add", user: "210" }); await playerForm(REVIEWER, "Crook", { target: "add" }); log.msgs.clear();
+	const sent = () => [...log.msgs.values()].map(({ content }) => content);
+	const request: any = apply("210", "x"); await sendEvent("CREATE", { status: "SUBMITTED", request }); assert.equal(sent().length, 1);
+	const setStatus = async (status: string) => { request.application_status = status; await sendEvent("UPDATE", { status, request }); };
+	await setStatus("APPROVED"); await setStatus("APPROVED"); assert.equal(sent().length, 1, "being let in isn't a new application"); log.msgs.clear();
+	request.form_responses.find((answer: any) => answer.label === NAME_QUESTION).response = "Crook"; await setStatus("SUBMITTED"); await setStatus("SUBMITTED"); await ApplicationUtils.refresh(new Store(guild));
+	assert.equal(sent().length, 2, "once for each player"); assert.ok(sent().some(text => /That account belongs to \*\*Thief/.test(text))); assert.equal(openQuestions().length, 1, "the new name is checked"); assert.deepEqual(saved().map(({ answer }) => answer), ["Crook"]);
+	// Missed while the bot was offline, and then an event without the answers
+	await setStatus("APPROVED"); log.msgs.clear(); request.application_status = "SUBMITTED"; await sendEvent("UPDATE", { status: "SUBMITTED", request: { ...request, form_responses: null } }); assert.equal(sent().length, 0);
+	await ApplicationUtils.refresh(new Store(guild)); assert.equal(sent().length, 1);
+});
+
+test("applications: changes while the list is being read", async () => {
+	const { session } = await logIn("1"); await setUpBlacklist(); await turnOn(session); await playerForm(REVIEWER, "Thief", { target: "add", user: "210" }); log.msgs.clear(); state.gone.add("211");
+	try {
+		let refreshing = ApplicationUtils.refresh(new Store(guild)); await sendEvent("CREATE", { status: "SUBMITTED", request: apply("211", "Thief") }); await refreshing;
+		assert.equal(openQuestions().length, 1, "a new one isn't taken for a withdrawn one"); assert.equal(saved().length, 1);
+		const request: any = apply("210", "x"); await sendEvent("CREATE", { status: "SUBMITTED", request }); const count = log.msgs.size;
+		refreshing = ApplicationUtils.refresh(new Store(guild)); await sendEvent("UPDATE", { status: "APPROVED", request: { ...request, application_status: "APPROVED" } }); await refreshing;
+		assert.equal(log.msgs.size, count, "an old answer from Discord isn't taken for a new application"); assert.equal(saved().find(({ userId }) => userId === "210").status, "APPROVED");
+	}
+	finally { state.gone.delete("211"); }
+});
+
 test("applications: reads hundreds of old ones, and says when the form has changed", async () => {
 	const { session } = await logIn("1"); await setUpBlacklist();
 	// Lots of them were reviewed at the same moment

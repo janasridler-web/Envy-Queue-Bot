@@ -64,14 +64,19 @@ export namespace ApplicationUtils {
 	}
 
 	export async function refresh(store: Store) {
+		// Applications can change while Discord answers, and what it sent is out of date for those
+		const known = new Map(getApplications(store.guild.id).map(({ requestId, status }) => [requestId, status]));
+		const hasChanged = (requestId: Snowflake) => find(store, requestId)?.status !== known.get(requestId);
 		const waiting = await fetchPage(store.guild, ApplicationStatus.Submitted);
 		const approved = await fetchPage(store.guild, ApplicationStatus.Approved);
-		for (const request of [...waiting, ...approved]) await handleRequest(store, request);
+		for (const request of [...waiting, ...approved]) {
+			if (!hasChanged(request.id)) await handleRequest(store, request);
+		}
 		// The rest was rejected or withdrawn
 		if (waiting.length === PAGE_SIZE) return;
 		const ids = new Set([...waiting, ...approved].map(({ id }) => id));
-		for (const { requestId, status } of getApplications(store.guild.id)) {
-			if (status === ApplicationStatus.Submitted && !ids.has(requestId)) await forget(store, requestId, "Their application was rejected or withdrawn.");
+		for (const [requestId, status] of known) {
+			if (status === ApplicationStatus.Submitted && !ids.has(requestId) && !hasChanged(requestId)) await forget(store, requestId, "Their application was rejected or withdrawn.");
 		}
 	}
 
@@ -83,8 +88,7 @@ export namespace ApplicationUtils {
 		if (!store.dbGuild().applicationsToggle) return;
 		if (type === "GUILD_JOIN_REQUEST_DELETE") {
 			// An approved one may be deleted later as well, and that person is still in the server
-			const application = getApplications(guild.id).find(({ requestId }) => requestId === data.id);
-			if (application?.status === ApplicationStatus.Submitted) await forget(store, data.id, "Their application was withdrawn.");
+			if (find(store, data.id)?.status === ApplicationStatus.Submitted) await forget(store, data.id, "Their application was withdrawn.");
 		}
 		else if (data.request) {
 			await handleRequest(store, { ...data.request, application_status: data.status ?? data.request.application_status });
@@ -98,11 +102,15 @@ export namespace ApplicationUtils {
 			return;
 		}
 		if (status !== "SUBMITTED" && status !== "APPROVED") return;
-		const before = getApplications(store.guild.id).find(({ requestId }) => requestId === request.id);
-		if (!before && !request.form_responses) return; // it's in the next refresh
+		const before = find(store, request.id);
+		// Someone who was let in before can leave and apply again. Discord doesn't say if that gets a new id.
+		const isAgain = status === "SUBMITTED" && before?.status === ApplicationStatus.Approved;
+		const isNew = !before || isAgain;
+		if (isNew && !request.form_responses) return; // it's in the next refresh
+		if (isAgain) db.delete(APPLICATION_TABLE).where(eq(APPLICATION_TABLE.id, before.id)).run(); // the answers may be different now
 		const application = save(store, request);
-		if (status === "SUBMITTED" && !before && application.answer === null) await warnAboutQuestions(store);
-		await GuildBlacklistUtils.askAboutApplicants(store, [application], { isNew: !before });
+		if (status === "SUBMITTED" && isNew && application.answer === null) await warnAboutQuestions(store);
+		await GuildBlacklistUtils.askAboutApplicants(store, [application], { isNew });
 	}
 
 	function save(store: Store, request: JoinRequest): DbApplication {
@@ -140,6 +148,8 @@ export namespace ApplicationUtils {
 			.where(and(eq(APPLICATION_TABLE.guildId, store.guild.id), eq(APPLICATION_TABLE.requestId, requestId))).returning().get();
 		if (application) await GuildBlacklistUtils.dropApplicantQuestions(store, application.userId, why);
 	}
+
+	const find = (store: Store, requestId: Snowflake) => getApplications(store.guild.id).find(application => application.requestId === requestId);
 
 	export function getApplications(guildId: Snowflake) {
 		return db.select().from(APPLICATION_TABLE).where(eq(APPLICATION_TABLE.guildId, guildId)).all();

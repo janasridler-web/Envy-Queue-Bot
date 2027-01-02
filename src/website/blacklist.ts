@@ -46,7 +46,7 @@ function buildBlacklist(guild: Guild, viewer: GuildMember) {
 			listed: entries.find(({ ignKey }) => ignKey === report.ignKey)?.categories,
 			others: GuildBlacklistUtils.getOtherReports(report).map(other => ({ ...describeReport(other), status: other.status, categories: other.categories })),
 		})),
-		declined: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Declined).slice(0, 50).map(describeReport),
+		declined: GuildBlacklistUtils.getReports(guild.id, ReportStatus.Declined).map(describeReport),
 		matches: accounts.filter(account => account.status === AccountStatus.Possible).map(account => {
 			const entry = entries.find(({ id }) => id === account.entryId);
 			return { id: String(account.id), name: name(account.userId), tag: Names.get(guild, account.userId).tag, ign: entry.ign, reason: entry.reason };
@@ -109,6 +109,10 @@ export const BLACKLIST_ACTIONS: Record<string, Action> = {
 	declineReport: review(async ({ store, admin, body }) => {
 		const report = await GuildBlacklistUtils.decline(store, admin, toId(body.id), body.note);
 		return { message: `Declined the report about ${report.ign}` };
+	}),
+	deleteDeclined: review(async ({ store, admin, body }) => {
+		const reports = await GuildBlacklistUtils.deleteDeclined(store, admin, body.id === undefined ? undefined : toId(body.id));
+		return { message: body.id === undefined ? "Deleted the declined reports" : `Deleted the report about ${reports[0].ign}` };
 	}),
 	addPlayer: review(async context => {
 		const entry = await GuildBlacklistUtils.add(context.store, context.admin, readPlayer(context));

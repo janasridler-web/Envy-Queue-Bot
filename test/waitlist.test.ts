@@ -1407,6 +1407,30 @@ test("blacklist: a player who was added by hand can be reported, and a report th
 	assert.equal(log.msgs.size, 1, "posted once"); assert.match((await approve(REVIEWER, find(log, "blacklist-approve").customId)).text(), /Robber.*on the blacklist now/);
 });
 
+test("blacklist: different ways of writing the same name in Discord", async () => {
+	const cases: [displayName: string, username: string, isSame: boolean][] = [
+		["Sam", "thief_", true], ["Sam", "x.thief.99", true], ["Sam", "thief123", true], ["Th\u00ecef", "sam", true], ["THIEF (Ann)", "sam", true],
+		["Thief123", "sam", false], ["Thieves", "sam", false], ["Sam", "thiefking", false],
+	];
+	await setUpBlacklist(); await playerForm(REVIEWER, "Thief", { target: "add" });
+	for (const [index, [displayName, username, isSame]] of cases.entries()) {
+		const u = String(300 + index); member(u).displayName = displayName; member(u).user.username = username; await join(u);
+		assert.equal(waiting(1).includes(u), !isSame, `${displayName} / ${username}`);
+	}
+	assert.equal([...log.msgs.values()].filter(m => /same name/.test(m.content)).length, 5);
+});
+
+test("blacklist: a waiting report doesn't keep anyone out, and a missed question is asked again", async () => {
+	await setUpBlacklist(); member("310").displayName = "Crook"; member("311").displayName = "Crook";
+	await playerForm("10", "Crook"); await join("310"); await onBoard("310", "leave"); await join("310");
+	assert.deepEqual(waiting(1), ["310"]);
+	const notes = [...log.msgs.values()].filter(m => /hasn't been approved yet/.test(m.content)); assert.equal(notes.length, 1); assert.deepEqual(notes[0].allowedMentions.roles, []);
+	const { send } = log; log.send = async () => { throw new Error("Missing Access"); };
+	try { await approve(REVIEWER, find(log, "blacklist-approve").customId); await join("311"); } finally { log.send = send; }
+	assert.equal(find(log, "blacklist-same"), undefined); await join("311");
+	assert.ok(find(log, "blacklist-same")); assert.deepEqual(waiting(1), ["310"]);
+});
+
 test("blacklist: a known Discord account is taken out of every queue and can't use them", async () => {
 	await setUpBlacklist();
 	await join("10"); await join("10", 2); await join("11");
@@ -1569,6 +1593,12 @@ test("website: the blacklist", async () => {
 	assert.deepEqual([page.entries[0].guild, page.entries[0].categories], ["Foes", ["death-threats"]]); assert.match(page.entries[0].link, /discord\.com\/channels/); assert.deepEqual(page.declined.map((report: any) => [report.ign, report.note]), [["Innocent", "No proof"]]);
 
 	const thief = page.entries[1];
+	const remaining = async () => (await get()).declined.map((report: any) => report.ign);
+	for (const ign of ["Aaa", "Bbb"]) { await playerForm("10", ign); await siteAct(owner, { type: "declineReport", id: (await get()).reports[0].id }); }
+	assert.match((await siteAct(queueAdmin, { type: "deleteDeclined" })).error, /Only people who review/);
+	assert.match((await siteAct(owner, { type: "deleteDeclined", id: scammer.id })).error, /nothing to delete/, "approved reports are safe");
+	await siteAct(owner, { type: "deleteDeclined", id: (await get()).declined.find((report: any) => report.ign === "Aaa").id }); assert.deepEqual((await remaining()).sort(), ["Bbb", "Innocent"]);
+	await siteAct(owner, { type: "deleteDeclined" }); assert.deepEqual(await remaining(), []); assert.equal(entries().length, 2);
 	await siteAct(owner, { type: "savePlayer", id: thief.id, ign: "Thief2", reason: "Took two drops", guild: "Foes", categories: ["scammer", "sold-spot"] }); assert.equal((await get()).entries[1].accounts.length, 1, "editing keeps the account");
 	await siteAct(owner, { type: "removePlayerAccount", id: thief.accounts[0].id }); await join("11"); assert.deepEqual(waiting(1), ["11"]);
 	await siteAct(owner, { type: "removePlayer", id: thief.id }); assert.equal(entries().length, 1);

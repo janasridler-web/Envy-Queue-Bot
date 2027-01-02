@@ -799,6 +799,7 @@ function blacklistPage() {
 			removeReport: report => act({ type: "removePlayerReport", id: report.id }),
 			approve: openApprove,
 			decline: openDecline,
+			deleteDeclined: openDeleteDeclined,
 			answer: (match, isSame) => act({ type: "answerMatch", id: match.id, isSame }),
 		})
 	);
@@ -830,6 +831,17 @@ function openDecline(report) {
 		submitLabel: "Decline",
 		content: labelled("Why? (optional)", note, `${report.reporter} will see this`),
 		onsubmit: showError => act({ type: "declineReport", id: report.id, note: note.value }, showError),
+	});
+}
+
+/** Without a report, it's about all of them. */
+function openDeleteDeclined(report) {
+	const count = blacklist.declined.length;
+	openDialog({
+		title: report ? `Delete the report about ${report.ign}?` : `Delete ${plural(count, "declined report", "declined reports")}?`,
+		submitLabel: "Delete",
+		content: h("p", {}, "This can't be undone. Reviewers won't see it any more if the same player is reported again. The messages in Discord stay."),
+		onsubmit: showError => act({ type: "deleteDeclined", id: report?.id }, showError),
 	});
 }
 

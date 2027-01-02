@@ -140,8 +140,12 @@ export namespace GuildBlacklistUtils {
 	/** Everything in someone's Discord names that could be their name in the game. "Ada | Ann (EST)" could be Ada, Ann or EST. */
 	function getNameKeys(member: GuildMember) {
 		const { username, globalName } = member.user;
-		const words = [member.displayName, globalName].filter(Boolean).flatMap(name => toKey(name).split(/[^\p{L}\p{N}]+/u));
-		return new Set([...words, toKey(username)].filter(Boolean));
+		const toWords = (name: string) => toKey(name).split(/[^\p{L}\p{N}]+/u);
+		const words = [member.displayName, globalName, username].filter(Boolean).flatMap(toWords);
+		const withoutAccents = words.map(word => word.normalize("NFD").replace(/\p{M}/gu, ""));
+		// Usernames are unique, so people often have to add numbers to the name they want
+		const withoutNumbers = toWords(username).map(word => word.replace(/\d+$/, ""));
+		return new Set([...words, ...withoutAccents, ...withoutNumbers].filter(Boolean));
 	}
 
 	/** Cleans up what was typed. Throws an error that explains what's wrong with it. */
@@ -225,12 +229,14 @@ export namespace GuildBlacklistUtils {
 	export async function verifyAllowed(store: Store, member: GuildMember) {
 		const guildId = store.guild.id;
 		const matches = findNewMatches(guildId, member);
+		await repostMatches(store, guildId, member.id);
 		for (const entry of matches) await reportMatch(store, entry, member, false);
 		if (matches.length || isAccountBlocked(guildId, member.id)) {
 			const actorId = store.actorId ?? store.inter?.user.id;
 			PersonLogUtils.add(guildId, member.id, "Was stopped from using the queues because of the blacklist");
 			throw new OnGuildBlacklistError(actorId && actorId !== member.id ? member.displayName : undefined);
 		}
+		await mentionWaitingReport(store, member);
 	}
 
 	/** Players with the same name as this person, leaving out the ones a reviewer has already looked at. */
@@ -248,6 +254,10 @@ export namespace GuildBlacklistUtils {
 			.values({ guildId: store.guild.id, entryId: entry.id, userId: member.id, status: AccountStatus.Possible, time: BigInt(Date.now()) })
 			.onConflictDoNothing().returning().get();
 		if (!account) return;
+		await postMatch(store, entry, account, isWaiting);
+	}
+
+	async function postMatch(store: Store, entry: DbBlacklistEntry, account: DbBlacklistAccount, isWaiting: boolean) {
 		const message = await postForReview(store, {
 			...getMatchView(entry, account),
 			content: isWaiting
@@ -255,6 +265,31 @@ export namespace GuildBlacklistUtils {
 				: "Someone with the same name as a player on the blacklist tried to use the queues. They can't until you answer.",
 		});
 		if (message) db.update(BLACKLIST_ACCOUNT_TABLE).set({ channelId: message.channelId, messageId: message.id }).where(eq(BLACKLIST_ACCOUNT_TABLE.id, account.id)).run();
+	}
+
+	/** Tries again with questions that couldn't be posted, or nobody would ever see them in Discord. */
+	async function repostMatches(store: Store, guildId: Snowflake, userId?: Snowflake) {
+		for (const account of getAccounts(guildId)) {
+			if (account.status !== AccountStatus.Possible || account.messageId || (userId && account.userId !== userId)) continue;
+			await postMatch(store, getEntry(guildId, account.entryId), account, false);
+		}
+	}
+
+	// Only so that reviewers aren't told twice. It's fine to tell them again after a restart.
+	const mentioned = new Set<string>();
+
+	/** Nobody is kept out because of a report that hasn't been checked, but the reviewers should know that the player may be here. */
+	async function mentionWaitingReport(store: Store, member: GuildMember) {
+		const keys = getNameKeys(member);
+		const report = getReports(store.guild.id, ReportStatus.Waiting).find(({ ignKey, userId }) => keys.has(ignKey) && !userId);
+		if (!report || mentioned.has(`${report.id}:${member.id}`)) return;
+		mentioned.add(`${report.id}:${member.id}`);
+		await postForReview(store, {
+			content: `${userMention(member.id)} just used the queues, and has the same name as ${bold(escapeMarkdown(report.ign))}, who was reported. They aren't kept out, because the report hasn't been approved yet.` +
+				(report.messageId ? ` ${messageLink(report.channelId, report.messageId, report.guildId)}` : ""),
+			embeds: [],
+			components: [],
+		}, false);
 	}
 
 	async function removeFromQueues(store: Store, userId: Snowflake) {
@@ -416,6 +451,16 @@ export namespace GuildBlacklistUtils {
 		return report;
 	}
 
+	/** Deletes one declined report, or all of them without an id. Their messages in Discord stay. */
+	export async function deleteDeclined(store: Store, actor: GuildMember, reportId?: bigint) {
+		const reports = getReports(store.guild.id, ReportStatus.Declined).filter(({ id }) => reportId === undefined || id === reportId);
+		if (!reports.length) throw problem("There's nothing to delete.");
+		db.delete(BLACKLIST_REPORT_TABLE).where(inArray(BLACKLIST_REPORT_TABLE.id, reports.map(({ id }) => id))).run();
+		record(store, actor.id, reportId === undefined ? `deleted all declined reports (${reports.length})` : `deleted a declined report about ${reports[0].ign}`);
+		for (const ignKey of new Set(reports.map(report => report.ignKey))) await refreshWaiting(store, ignKey);
+		return reports;
+	}
+
 	/** Approved reports about a player, oldest first, leaving out the one they were first added for. */
 	export function getHistory(entry: DbBlacklistEntry) {
 		return db.select().from(BLACKLIST_REPORT_TABLE)
@@ -488,6 +533,7 @@ export namespace GuildBlacklistUtils {
 		for (const report of getReports(store.guild.id, ReportStatus.Waiting)) {
 			if (!report.messageId) await postReport(store, report, { note: " I couldn't post this when it was sent. If they added screenshots, ask them for those." });
 		}
+		await repostMatches(store, store.guild.id);
 	}
 
 	async function submitReport(inter: ModalInteraction, values: BlacklistModal.Values) {

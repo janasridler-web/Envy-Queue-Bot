@@ -88,6 +88,7 @@ export function createBlacklistView(redraw) {
 					type: "search", "aria-label": "Search the blacklist", placeholder: "Name, guild or reason", value: search, "data-key": "bl-search",
 					oninput: event => { search = event.target.value; redraw(); },
 				}),
+				tab === "declined" && actions.canReview && declined.length > 0 && button("Delete all declined", () => actions.deleteDeclined(), { class: "outline", "data-key": "bl-delete-all" }),
 				tab === "players" && h("select", { "aria-label": "Category", "data-key": "bl-category", onchange: event => { category = event.target.value; redraw(); } },
 					[["", "All categories"], ...data.categories].map(([value, label]) => h("option", { value, selected: value === category }, label)))
 			),
@@ -159,10 +160,10 @@ function playerDetail(entry, names, actions) {
 function reportDetail(report, names, actions, isDeclined) {
 	return detail(
 		report.ign,
-		actions.canReview && !isDeclined && [
+		actions.canReview && (isDeclined ? [button("Delete", () => actions.deleteDeclined(report), { "data-key": "bl-delete" })] : [
 			button("Approve", () => actions.approve(report), { class: "primary", "data-key": "bl-approve" }),
 			button("Decline", () => actions.decline(report), { "data-key": "bl-decline" }),
-		],
+		]),
 		[
 			["Guild", report.guild ?? "Not given"],
 			["Reported by", `${report.reporter}, ${dayOf(report.time)}`],
